@@ -445,8 +445,8 @@ export class RespawnController {
       v.trackT = frame.t;
       v.lastTrackT = frame.t;
 
-      // Snappy rolling start (~38 mph) unless right at the starting grid!
-      const nearStart = frame.t < 0.045;
+      // Snappy rolling start (~38 mph) unless literally parked at the starting grid!
+      const nearStart = frame.t < 0.032 && v.speed < 2.0;
       const rollingMs = nearStart ? 0 : (RESPAWN_ROLLING_SPEED / 2.23694);
       v.velocity.set(frame.tangent.x * rollingMs, 0, frame.tangent.z * rollingMs);
       v.speed = rollingMs;
@@ -496,13 +496,12 @@ export class RespawnController {
           m.userData._origTransparent = m.transparent;
           m.userData._origOpacity = m.opacity;
         }
-        if (isGhost) {
-          m.transparent = true;
-          m.opacity = Math.min(m.userData._origOpacity, opacity);
-        } else {
-          m.transparent = m.userData._origTransparent;
-          m.opacity = m.userData._origOpacity;
+        const nextTransparent = isGhost ? true : m.userData._origTransparent;
+        if (m.transparent !== nextTransparent) {
+          m.transparent = nextTransparent;
+          m.needsUpdate = true; // Recompile shader for alpha blending!
         }
+        m.opacity = isGhost ? Math.min(m.userData._origOpacity, opacity) : m.userData._origOpacity;
       }
     });
   }
