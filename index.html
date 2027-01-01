@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SPEEDSTER JR — Midnight Street Racing</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Start / Title Overlay -->
+  <div id="title-screen" class="overlay">
+    <div class="title-card">
+      <div class="title-eyebrow">MIDNIGHT STREET CIRCUIT</div>
+      <h1 class="game-title">SPEEDSTER<span> JR</span></h1>
+      <p class="title-subtitle">
+        Procedural Instancing &bull; PBR Wet Asphalt &bull; Planar Reflections &bull; Emissive Bloom &bull; Volumetric Lights &bull; Color Grading
+      </p>
+
+      <div class="controller-banner" id="title-controller-status">
+        <span class="dot"></span>
+        <span id="title-controller-text">Bluetooth Controller: Press any button on your controller to pair &amp; activate</span>
+      </div>
+
+      <div class="mode-row">
+        <button id="btn-start-race" class="btn-primary">START STREET RACE (3 LAPS)</button>
+        <button id="btn-start-freeroam" class="btn-secondary">FREE ROAM / DRIFT</button>
+      </div>
+
+      <div class="controls-grid">
+        <div class="control-col">
+          <h3>BLUETOOTH CONTROLLER</h3>
+          <ul>
+            <li><span>RT / R2</span> Accelerate</li>
+            <li><span>LT / L2</span> Brake / Reverse</li>
+            <li><span>Left Stick</span> Steer</li>
+            <li><span>A / Cross</span> Nitrous Boost (NOS)</li>
+            <li><span>B / Circle / RB</span> Handbrake Drift</li>
+            <li><span>Y / Triangle</span> Camera View</li>
+            <li><span>LB / L1</span> Reset to Track</li>
+          </ul>
+        </div>
+        <div class="control-col">
+          <h3>KEYBOARD</h3>
+          <ul>
+            <li><span>W / &uarr;</span> Accelerate</li>
+            <li><span>S / &darr;</span> Brake / Reverse</li>
+            <li><span>A D / &larr; &rarr;</span> Steer</li>
+            <li><span>Shift</span> Nitrous Boost (NOS)</li>
+            <li><span>Space</span> Handbrake Drift</li>
+            <li><span>C</span> Camera View</li>
+            <li><span>R / G</span> Reset / Graphics Lab</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Race Finish Overlay -->
+  <div id="finish-screen" class="overlay hidden">
+    <div class="title-card finish-card">
+      <div class="title-eyebrow">RACE COMPLETE</div>
+      <h2 class="finish-place" id="finish-place">1ST PLACE</h2>
+      <div class="finish-stats">
+        <div class="stat-box"><span>TOTAL TIME</span><strong id="finish-time">00:00.00</strong></div>
+        <div class="stat-box"><span>BEST LAP</span><strong id="finish-best-lap">00:00.00</strong></div>
+        <div class="stat-box"><span>DRIFT SCORE</span><strong id="finish-drift">0</strong></div>
+        <div class="stat-box"><span>TOP SPEED</span><strong id="finish-top-speed">0 MPH</strong></div>
+      </div>
+      <div class="mode-row">
+        <button id="btn-race-again" class="btn-primary">RACE AGAIN</button>
+        <button id="btn-to-menu" class="btn-secondary">MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Countdown Overlay -->
+  <div id="countdown-overlay" class="hidden">
+    <div id="countdown-text">3</div>
+  </div>
+
+  <!-- Main Racing HUD -->
+  <div id="hud" class="hidden">
+    <!-- Top Left: Race Info & Minimap -->
+    <div class="hud-top-left">
+      <div class="race-pill">
+        <div class="race-metric">
+          <span class="label">POS</span>
+          <span class="value" id="hud-pos">1<small>/4</small></span>
+        </div>
+        <div class="divider"></div>
+        <div class="race-metric">
+          <span class="label">LAP</span>
+          <span class="value" id="hud-lap">1<small>/3</small></span>
+        </div>
+        <div class="divider"></div>
+        <div class="race-metric">
+          <span class="label">TIME</span>
+          <span class="value mono" id="hud-time">00:00.00</span>
+        </div>
+      </div>
+      <div class="minimap-wrap">
+        <canvas id="minimap-canvas" width="176" height="176"></canvas>
+      </div>
+    </div>
+
+    <!-- Top Center: Drift Banner -->
+    <div class="hud-top-center">
+      <div id="drift-banner" class="drift-banner hidden">
+        <div class="drift-tag">DRIFT CHAIN</div>
+        <div class="drift-points" id="hud-drift-live">+0</div>
+        <div class="drift-mult" id="hud-drift-mult">x1.0</div>
+      </div>
+      <div id="nitro-pickup-banner" class="nitro-pickup-banner hidden">
+        N<sub>2</sub>O OVERDRIVE &bull; 200+ MPH!
+      </div>
+      <div class="total-drift-pill">
+        <span>DRIFT PTS</span>
+        <strong id="hud-drift-total">0</strong>
+      </div>
+    </div>
+
+    <!-- Top Right: Controller Status + Graphics Toggle -->
+    <div class="hud-top-right">
+      <div id="hud-controller-badge" class="controller-badge">
+        <span class="dot"></span>
+        <span id="hud-controller-name">KEYBOARD</span>
+      </div>
+      <div id="controller-telemetry" class="controller-telemetry hidden">
+        <div class="tel-row"><span>STR</span><div class="tel-bar"><div id="tel-steer" class="tel-fill center"></div></div></div>
+        <div class="tel-row"><span>THR</span><div class="tel-bar"><div id="tel-throttle" class="tel-fill green"></div></div></div>
+        <div class="tel-row"><span>BRK</span><div class="tel-bar"><div id="tel-brake" class="tel-fill red"></div></div></div>
+      </div>
+      <div class="hud-actions">
+        <button id="btn-toggle-gfx" class="hud-btn" title="Graphics & Color Grading (G)">GFX LAB [G]</button>
+        <button id="btn-toggle-audio" class="hud-btn" title="Mute / Unmute Audio (M)">SFX ON</button>
+        <button id="btn-toggle-cam" class="hud-btn" title="Switch Camera (C)">CAM [C]</button>
+      </div>
+      <div class="fps-counter" id="hud-fps">60 FPS</div>
+    </div>
+
+    <!-- Bottom Right: NFS Tachometer + Speedometer + NOS -->
+    <div class="hud-bottom-right">
+      <div class="nos-container">
+        <div class="nos-label"><span>N<sub>2</sub>O</span><span id="hud-nos-pct">100%</span></div>
+        <div class="nos-bar-bg">
+          <div id="hud-nos-fill" class="nos-bar-fill"></div>
+        </div>
+      </div>
+
+      <div class="tachometer-wrap">
+        <svg viewBox="0 0 220 220" class="tach-svg">
+          <defs>
+            <linearGradient id="rpmGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#00f0ff" />
+              <stop offset="65%" stop-color="#38ff9c" />
+              <stop offset="85%" stop-color="#ffb800" />
+              <stop offset="100%" stop-color="#ff2266" />
+            </linearGradient>
+          </defs>
+          <circle cx="110" cy="110" r="92" class="tach-track" />
+          <circle cx="110" cy="110" r="92" class="tach-arc" id="tach-arc" />
+        </svg>
+        <div class="tach-center">
+          <div class="gear-badge" id="hud-gear">1</div>
+          <div class="speed-num" id="hud-speed">0</div>
+          <div class="speed-unit">MPH</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Graphics & Rendering Lab Drawer -->
+  <div id="gfx-panel" class="gfx-panel hidden">
+    <div class="gfx-header">
+      <span>RENDERING &amp; COLOR LAB</span>
+      <button id="btn-close-gfx">&times;</button>
+    </div>
+    <div class="gfx-body">
+      <div class="gfx-group">
+        <label>COLOR GRADING PRESET</label>
+        <select id="gfx-grade-preset">
+          <option value="midnight">Ventura Bay (NFS 2015)</option>
+          <option value="underground">Underground 2 (Warm Amber)</option>
+          <option value="heat">Miami Heat (Synthwave)</option>
+          <option value="cyber">Cyber Crisp (High Contrast)</option>
+        </select>
+      </div>
+      <div class="gfx-group">
+        <label>EMISSIVE BLOOM <span id="val-bloom">0.52</span></label>
+        <input type="range" id="gfx-bloom" min="0" max="2.0" step="0.04" value="0.52" />
+      </div>
+      <div class="gfx-group">
+        <label>PLANAR REFLECTION <span id="val-refl">0.62</span></label>
+        <input type="range" id="gfx-refl" min="0" max="1" step="0.02" value="0.62" />
+      </div>
+      <div class="gfx-group">
+        <label>VOLUMETRIC LIGHTS <span id="val-vol">1.00</span></label>
+        <input type="range" id="gfx-vol" min="0" max="2" step="0.05" value="1.00" />
+      </div>
+      <div class="gfx-group">
+        <label>EXPOSURE <span id="val-exp">1.08</span></label>
+        <input type="range" id="gfx-exp" min="0.6" max="1.6" step="0.02" value="1.08" />
+      </div>
+      <div class="gfx-group">
+        <label>SATURATION <span id="val-sat">0.96</span></label>
+        <input type="range" id="gfx-sat" min="0.5" max="1.6" step="0.02" value="0.96" />
+      </div>
+      <div class="gfx-group">
+        <label>TURN SENSITIVITY <span id="val-steer">1.00</span></label>
+        <input type="range" id="gfx-steer" min="0.65" max="1.45" step="0.05" value="1.00" />
+      </div>
+      <div class="gfx-group">
+        <label>DRIFT ENTRY MODE</label>
+        <select id="gfx-drift-mode">
+          <option value="b2d">Brake-to-Drift + Handbrake (NFS)</option>
+          <option value="handbrake">Handbrake Only (Pure Grip)</option>
+        </select>
+      </div>
+      <div class="gfx-meta" id="gfx-stats">
+        Instanced Meshes: -- | Planar RT: Active
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
