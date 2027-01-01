@@ -46,9 +46,11 @@ export class InputController {
       handbrake: false
     };
     this.isTouchDevice =
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
       ('ontouchstart' in window) ||
       (navigator.maxTouchPoints > 0) ||
-      window.matchMedia('(pointer: coarse)').matches;
+      window.matchMedia('(pointer: coarse)').matches ||
+      Math.min(window.innerWidth, window.innerHeight) <= 520;
 
     this.bindTouchControls();
 
@@ -113,6 +115,9 @@ export class InputController {
       if (!el) return;
       const setOn = (e) => {
         e.preventDefault();
+        if (el.setPointerCapture && e.pointerId !== undefined) {
+          try { el.setPointerCapture(e.pointerId); } catch {}
+        }
         this.touchState[key] = true;
         el.classList.add('active');
       };
@@ -121,10 +126,10 @@ export class InputController {
         this.touchState[key] = false;
         el.classList.remove('active');
       };
-      el.addEventListener('pointerdown', setOn);
-      el.addEventListener('pointerup', setOff);
-      el.addEventListener('pointercancel', setOff);
-      el.addEventListener('pointerleave', setOff);
+      el.addEventListener('pointerdown', setOn, { passive: false });
+      el.addEventListener('pointerup', setOff, { passive: false });
+      el.addEventListener('pointercancel', setOff, { passive: false });
+      el.addEventListener('lostpointercapture', setOff);
     };
 
     bindBtn('touch-left', 'left');

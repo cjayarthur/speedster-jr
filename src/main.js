@@ -35,9 +35,39 @@ const SPEED_SHAKE_AMP = 0.11;
 // ============================================================================
 // 1. RENDERER, SCENE & NIGHT ATMOSPHERE
 // ============================================================================
-const isMobileDevice =
-  /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-  (navigator.maxTouchPoints > 0 && window.innerWidth <= 920);
+function detectPhoneDevice() {
+  return (
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+    window.matchMedia('(pointer: coarse)').matches ||
+    Math.min(window.innerWidth, window.innerHeight) <= 520
+  );
+}
+
+function getViewportSize() {
+  if (window.visualViewport) {
+    return {
+      width: Math.round(window.visualViewport.width),
+      height: Math.round(window.visualViewport.height)
+    };
+  }
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+function syncPhoneLayoutClasses() {
+  const phone = detectPhoneDevice();
+  const { width, height } = getViewportSize();
+  document.body.classList.toggle('is-phone', phone);
+  document.body.classList.toggle('is-portrait', height >= width);
+  document.body.classList.toggle('is-landscape', width > height);
+  const touchEl = document.getElementById('touch-controls');
+  if (touchEl) {
+    touchEl.classList.toggle('hidden', !phone);
+  }
+  return { phone, width, height };
+}
+
+const initialLayout = syncPhoneLayoutClasses();
+const isMobileDevice = initialLayout.phone;
 
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({
@@ -45,7 +75,7 @@ const renderer = new THREE.WebGLRenderer({
   antialias: false, // Post-processing composer handles AA/bloom smoothly
   powerPreference: 'high-performance'
 });
-renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setSize(initialLayout.width, initialLayout.height);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileDevice ? 1.25 : 1.75));
 // Tone mapping is handled inside our custom ColorGradingPass (ACES Filmic)
 renderer.toneMapping = THREE.NoToneMapping;
@@ -265,6 +295,16 @@ document.getElementById('btn-toggle-cam').addEventListener('click', () => {
   cameraMode = (cameraMode + 1) % 4;
 });
 
+const mobileResetBtn = document.getElementById('btn-mobile-reset');
+if (mobileResetBtn) {
+  mobileResetBtn.addEventListener('click', () => {
+    if (gameState === 'playing') {
+      playerCar.resetToTrack(playerCar.trackT, 0);
+      vfxSystem.resetTrails();
+    }
+  });
+}
+
 function computePlayerPosition() {
   let pos = 1;
   for (const ai of aiRacers) {
@@ -330,10 +370,12 @@ function updateCamera(dt, elapsed) {
   // Decay directional crash camera recoil
   camImpactOffset.multiplyScalar(Math.exp(-10.0 * dt));
 
-  // Dynamic FOV Scaling: ~60 deg at idle -> ~84 deg at top speed + instant accel punch + elastic NOS warp!
+  // Dynamic FOV Scaling: auto-widens on portrait phones so the Hellcat & both lanes stay cleanly framed!
+  const portraitBonus = camera.aspect < 1.0 ? 15 : 0;
   const speedRatio = THREE.MathUtils.clamp(playerCar.speedMph / 215, 0, 1);
   const targetFov =
     BASE_FOV +
+    portraitBonus +
     speedRatio * (MAX_SPEED_FOV - BASE_FOV) +
     playerCar.accelIntensity * ACCEL_FOV_PUNCH +
     (playerCar.isBoosting ? NOS_FOV_BOOST : 0) -
@@ -614,13 +656,19 @@ function animate() {
   postProcessing.render();
 }
 
-window.addEventListener('resize', () => {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  camera.aspect = w / h;
+function handleViewportResize() {
+  const { phone, width: w, height: h } = syncPhoneLayoutClasses();
+  camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, phone ? 1.25 : 1.75));
   postProcessing.resize(w, h);
-});
+}
+
+window.addEventListener('resize', handleViewportResize);
+window.addEventListener('orientationchange', () => setTimeout(handleViewportResize, 120));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', handleViewportResize);
+}
 
 animate();
