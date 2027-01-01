@@ -39,6 +39,10 @@ import { RacingVFXSystem } from './vfxSystem.js';
 import { createNightCityEnvironment } from './environmentIBL.js';
 import { RespawnController } from './systems/RespawnController.ts';
 import { CollisionLayer } from './systems/CollisionMatrix.ts';
+import { PoolManager } from './systems/PoolManager.ts';
+import { VehicleDamageRig } from './vehicles/VehicleDamageRig.ts';
+import { CrashPhysics } from './systems/CrashPhysics.ts';
+import { KnockdownSystem } from './systems/KnockdownSystem.ts';
 import { GamepadMenuNavigator } from './gamepadMenuNav.js';
 
 // ============================================================================
@@ -137,6 +141,9 @@ const pbrTextures = {
 };
 
 const vfxSystem = new RacingVFXSystem(scene, isMobileDevice);
+const poolManager = new PoolManager(scene, isMobileDevice);
+const crashPhysics = new CrashPhysics();
+const knockdownSystem = new KnockdownSystem();
 const postProcessing = new PostProcessingPipeline(renderer, scene, camera, isMobileDevice);
 const nitroSystem = new NitroSystem();
 const inputController = new InputController();
@@ -161,6 +168,27 @@ const playerVisual = createSupercarMesh({
 });
 scene.add(playerVisual.root);
 const playerCar = new PlayerCar(playerVisual, track, nitroSystem);
+const playerDamageRig = new VehicleDamageRig(playerVisual.detachableParts);
+const playerDamageState = {
+  id: 'player',
+  position: playerCar.position,
+  heading: playerCar.heading,
+  halfExtents: new THREE.Vector3(1.02, 0.72, 2.52),
+  deformableMeshes: playerVisual.deformableMeshes || [],
+  detachedParts: new Set(),
+  engineHealth: 100,
+  engineStage: 'HEALTHY',
+  powerMultiplier: 1.0,
+  steeringPull: 0,
+  hudGlitchIntensity: 0,
+  onDetachPart: (partName, ejectVel) => {
+    playerDamageRig.detachPartToPool(partName, ejectVel, poolManager, playerCar.position.y);
+  },
+  onEngineStageChange: (stage) => {
+    if (hud && stage === 'CRITICAL') hud.spawnActionPopup('ENGINE CRITICAL!', 'knockdown');
+  }
+};
+crashPhysics.registerVehicle(playerDamageState);
 
 // 6 Competitive AI Rivals + Moving Civilian Traffic
 const aiRacers = createAIRivals(scene, track, pbrTextures.carbon, volumetricLights);
@@ -191,6 +219,8 @@ const respawnController = new RespawnController(track, {
   onRespawnComplete(_id, reason, isPlayer) {
     if (isPlayer) {
       vfxSystem.resetTrails();
+      crashPhysics.resetVehicleDamage(playerDamageState);
+      playerDamageRig.restoreAllParts();
       if (hud) {
         hud.setWreckBanner(false);
         hud.setWrongWayWarning(false);
@@ -300,6 +330,9 @@ function startSession(mode) {
 
   // Strictly earned grind Nitro (starts at 0 — smash props, drift, near-miss, ramps & knockdowns!)
   nitroSystem.reset(0);
+  knockdownSystem.reset();
+  crashPhysics.resetVehicleDamage(playerDamageState);
+  playerDamageRig.restoreAllParts();
   trackWorld.resetProps();
   respawnController.resetAll();
   if (hud) {
@@ -413,14 +446,16 @@ function resolveCarCollisions() {
       );
 
       if (isKnockdownHit && ai.triggerKnockdown(Math.sign(nx) || 1)) {
-        // ASPHALT-STYLE KNOCKDOWN -> AI Rival enters RespawnController recovery!
+        // ASPHALT-STYLE KNOCKDOWN -> Tactical 0.35x Slow-Mo Pulse + Takedown Counter + AI Auto-Recovery!
+        const kdReason = playerCar.isBoosting ? 'NITRO_RAM' : (Math.abs(ai.position.x) > track.halfWidth - 4.5 ? 'WALL_SLAM' : 'PIT_MANEUVER');
+        const kd = knockdownSystem.triggerKnockdown(aiId, kdReason);
         respawnController.triggerWreck(aiId, 'KNOCKDOWN');
+        poolManager.spawnSparkRibbon(contactPos, new THREE.Vector3(nx, 0.3, nz), 2.2);
         vfxSystem.spawnCrashEffect(contactPos, new THREE.Vector3(nx, 0.3, nz), playerCar.velocity, 1.0, false);
         audioSynth.playKnockdown();
-        hitStopTimer = 0.075;
         crashFlash = Math.max(crashFlash, 0.65);
         camImpactOffset.addScaledVector(new THREE.Vector3(nx, 0, nz), 0.9);
-        nitroSystem.award(KNOCKDOWN_NITRO_REWARD, 'knockdown', 'KNOCKDOWN!');
+        nitroSystem.award(kd ? kd.nitroReward : KNOCKDOWN_NITRO_REWARD, 'knockdown', kd ? kd.hudTitle : 'KNOCKDOWN!');
         if (inputController.isGamepadConnected) inputController.rumble(200, 0.75, 0.95);
       } else {
         playerCar.velocity.x += nx * 7.5;
@@ -560,7 +595,9 @@ function animate() {
   const elapsed = clock.getElapsedTime();
 
   if (hitStopTimer > 0) hitStopTimer = Math.max(0, hitStopTimer - rawDt);
-  const dt = rawDt * (hitStopTimer > 0 ? 0.36 : 1.0);
+  // Smooth Knockdown Tactical Slow-Mo Pulse (0.35x enter/hold/exit curve)
+  const kdScaledDt = knockdownSystem.update(rawDt);
+  const dt = hitStopTimer > 0 ? rawDt * 0.36 : kdScaledDt;
 
   frameCount++;
   fpsAccum += rawDt;
@@ -656,9 +693,11 @@ function animate() {
         }
       }
 
-      // Destructible Prop Smashes -> Debris, Crunch SFX, 3% Speed Scrub & Grind Nitro!
+      // Destructible Prop Smashes -> Zero-Alloc PoolManager Debris, Crunch SFX, 3% Speed Scrub & Grind Nitro!
       for (const prop of worldEvents.smashedProps) {
-        vfxSystem.spawnCrashEffect(prop.position, new THREE.Vector3(0, 1, 0), playerCar.velocity, 0.55, false);
+        const matKind = prop.propType === 'glass' ? 'GLASS' : (prop.propType === 'crate' || prop.propType === 'fence' ? 'WOOD' : (prop.propType === 'cone' ? 'PLASTIC' : 'METAL'));
+        poolManager.spawnPropShatter(prop.position, playerCar.velocity, matKind, 6, playerCar.position.y);
+        poolManager.spawnSparkRibbon(prop.position, new THREE.Vector3(0, 1, 0), 0.9);
         audioSynth.playPropSmash(prop.propType);
         playerCar.velocity.multiplyScalar(prop.sizeClass === 'small' ? 0.975 : 0.955);
         camImpactOffset.y += 0.14;
@@ -667,13 +706,16 @@ function animate() {
         if (inputController.isGamepadConnected) inputController.rumble(75, 0.35, 0.30);
       }
 
-      // Solid Hazard Collisions -> Steep frontal hit triggers WRECK; glancing scrape sparks!
+      // Sync player damage state heading & apply 6-Zone Mesh Deformation on Solid Hazard / Traffic / Wall hits!
+      playerDamageState.heading = playerCar.heading;
+
       if (worldEvents.solidHit) {
         const sh = worldEvents.solidHit;
         playerCar.position.addScaledVector(sh.normal, sh.overlap + 0.25);
-        vfxSystem.spawnCrashEffect(sh.position, sh.normal, playerCar.velocity, 0.95, false);
+        poolManager.spawnSparkRibbon(sh.position, sh.normal, 1.8);
         audioSynth.playCrashImpact(1.0);
-        const wrecked = respawnController.reportHardImpact('player', playerCar.speed, sh.normal, true);
+        const engineWrecked = crashPhysics.applyImpactDamage(playerDamageState, sh.position, sh.normal, playerCar.speed * 420);
+        const wrecked = engineWrecked || respawnController.reportHardImpact('player', playerCar.speed, sh.normal, true);
         if (!wrecked) {
           playerCar.velocity.multiplyScalar(0.55);
           crashFlash = 0.6;
@@ -688,9 +730,10 @@ function animate() {
       }
       if (trafficEvents.trafficCrash && respawnController.canCollideWith('player', CollisionLayer.TRAFFIC)) {
         const tc = trafficEvents.trafficCrash;
-        vfxSystem.spawnCrashEffect(tc.position, tc.normal, playerCar.velocity, 1.0, false);
+        poolManager.spawnSparkRibbon(tc.position, tc.normal, 2.0);
         audioSynth.playCrashImpact(1.0);
-        const wrecked = respawnController.reportHardImpact('player', playerCar.speed, tc.normal, true);
+        const engineWrecked = crashPhysics.applyImpactDamage(playerDamageState, tc.position, tc.normal, playerCar.speed * 480);
+        const wrecked = engineWrecked || respawnController.reportHardImpact('player', playerCar.speed, tc.normal, true);
         if (!wrecked) {
           playerCar.triggerWreckPenalty();
           crashFlash = 0.85;
@@ -719,10 +762,11 @@ function animate() {
         }
       }
 
-      // Process Wall Crash & Scrape Events
+      // Process Wall Crash & Scrape Events -> Sparks + 6-Zone Mesh Crumpling & Scuffing!
       for (const ev of playerCar.crashEvents) {
-        vfxSystem.spawnCrashEffect(ev.position, ev.normal, playerCar.velocity, ev.intensity, ev.isScrape);
+        poolManager.spawnSparkRibbon(ev.position, ev.normal, ev.intensity * 1.4);
         if (!ev.isScrape) {
+          crashPhysics.applyImpactDamage(playerDamageState, ev.position, ev.normal, ev.intensity * 10500);
           audioSynth.playCrashImpact(ev.intensity);
           crashFlash = Math.max(crashFlash, ev.intensity);
           camImpactOffset.addScaledVector(ev.normal, ev.intensity * 1.15);
@@ -747,6 +791,7 @@ function animate() {
   audioSynth.update(playerCar, gameState === 'playing' || gameState === 'countdown', input.throttle, rawDt, aiRacers);
   updateCamera(rawDt, elapsed);
   vfxSystem.update(dt, camera, playerCar, input.brake > 0.1 || input.handbrake);
+  poolManager.update(dt);
 
   crashFlash = Math.max(0, crashFlash - rawDt * 2.8);
   nitroEffectSmooth = THREE.MathUtils.lerp(
@@ -766,7 +811,9 @@ function animate() {
       raceTime,
       position: computePlayerPosition(),
       mode: gameMode,
-      fps: currentFps
+      fps: currentFps,
+      takedownCount: knockdownSystem.takedownCount,
+      engineGlitch: playerDamageState.hudGlitchIntensity
     });
   }
 

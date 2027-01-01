@@ -1,26 +1,99 @@
 // ============================================================================
-// SPEEDSTER JR — UNIFIED TUNING & RESPAWN RECOVERY CONSTANTS
+// SPEEDSTER JR — UNIFIED TUNING CONFIGURATION (SINGLE SOURCE OF TRUTH)
 // ============================================================================
 export * from '../config.js';
 
-// --- RESPAWN & TRACK RECOVERY SYSTEM CONSTANTS ---
-export const WRECK_IMPULSE_THRESHOLD = 16.5;     // Min steep-angle frontal impact speed (m/s) to wreck
-export const WRECK_HOLD_SEC = 1.3;               // Camera hold on wreck before snapping to recovery
-export const UPSIDE_DOWN_UP_Y_THRESHOLD = 0.25;  // Chassis local-up Y threshold for inverted car
-export const UPSIDE_DOWN_TIMEOUT_SEC = 1.5;      // Seconds inverted before triggering wreck
-export const KILL_PLANE_OFFSET = -25.0;          // Meters below trackFloorY before OOB fall wreck
+export const TUNING = {
+  // Strictly Manual-Tap Nitro Economy
+  AUTO_NITRO: false as const,
+  NITRO_MAX: 100,
+  NITRO_MIN_ACTIVATE: 20,
+  KNOCKDOWN_NITRO_REWARD: 12,
+  ASSISTED_PIT_NITRO_REWARD: 10,
+  WRECK_NITRO_PENALTY: 0,
 
-export const STUCK_SPEED_THRESHOLD = 2.5;        // m/s below which throttle-held car counts as stuck
-export const STUCK_TIMEOUT_SEC = 2.7;            // Seconds immobile before automatic stuck recovery
-export const MANUAL_RESET_COOLDOWN_SEC = 3.0;    // Cooldown on manual R / HUD Reset button
+  // Crash Physics & Impulse Thresholds (kg * m/s)
+  RESTITUTION_VEHICLE: 0.16,
+  RESTITUTION_SOLID: 0.12,
+  FRICTION_SCRAPE: 0.28,
+  PENETRATION_SLOP: 0.015,
+  PENETRATION_PERCENT: 0.65,
 
-export const WRONG_WAY_DOT_THRESHOLD = -0.35;    // dot(velocityDir, splineTangent) threshold
-export const WRONG_WAY_WARN_SEC = 1.0;           // Seconds backward before flashing WRONG WAY banner
-export const WRONG_WAY_RESPAWN_SEC = 3.0;        // Seconds backward before auto forward respawn
-export const WRONG_WAY_MAX_DIST = 45.0;          // Meters traveled backward before auto respawn
+  SCRAPE_MIN_IMPULSE: 1200,
+  MEDIUM_SLAM_IMPULSE: 6500,
+  SUSPENSION_BEND_IMPULSE: 11000,
+  WHEEL_DETACH_IMPULSE: 18500,
+  FATAL_WRECK_IMPULSE: 24000,
+  FRONTAL_WRECK_DOT: 0.65,
 
-export const RESPAWN_GHOST_SEC = 2.5;            // Post-respawn ghost invulnerability duration
-export const RESPAWN_ROLLING_SPEED = 38.0;       // Snappy rolling start speed in MPH (~35-40 mph)
-export const SAFE_SPLINE_FALLBACK_OFFSET = 0.018;// Spline t fallback if wrecked near cliff/pillar
-export const RESPAWN_ELEVATION_OFFSET = 0.35;    // +0.35m drop so 4-wheel suspension settles cleanly
-export const WRECK_NITRO_PENALTY = 0.0;          // Preserves banked Nitro by default (0 penalty)
+  // 6-Zone Mesh Deformation
+  DEFORM_RADIUS: 1.35,
+  DEFORM_INTENSITY: 0.000024,
+  MAX_DEFORM_DEPTH: 0.36,
+  CABIN_PROTECTION_SCALE: 0.12,
+
+  // 4-Stage Engine Health (0 - 100)
+  ENGINE_HEALTH_MAX: 100,
+  ENGINE_STAGE_HEALTHY_MIN: 65,
+  ENGINE_STAGE_MODERATE_MIN: 35,
+  ENGINE_STAGE_CRITICAL_MIN: 1,
+  ENGINE_POWER_MODERATE: 0.95,
+  ENGINE_POWER_CRITICAL: 0.85,
+  OVERTURNED_UP_Y_THRESHOLD: 0.25,
+  OVERTURNED_WRECK_SEC: 1.5,
+
+  // Knockdown & Tactical Slow-Mo Pulse
+  KNOCKDOWN_NITRO_RAM_IMPULSE: 9500,
+  KNOCKDOWN_WALL_IMPULSE: 7800,
+  WALL_SLAM_WINDOW_SEC: 1.35,
+  PIT_CREDIT_WINDOW_SEC: 2.0,
+  PIT_MIN_YAW_RATE: 2.4,
+  KNOCKDOWN_COOLDOWN_SEC: 3.5,
+  KNOCKDOWN_SLOMO_SCALE: 0.35,
+  KNOCKDOWN_SLOMO_ENTER_SEC: 0.06,
+  KNOCKDOWN_SLOMO_HOLD_SEC: 0.16,
+  KNOCKDOWN_SLOMO_EXIT_SEC: 0.28,
+
+  // Respawn & Recovery (Crash, Stuck, Fall, Wrong-Way)
+  WRECK_HOLD_SEC: 1.3,
+  KILL_PLANE_DROP_METERS: 25,
+  STUCK_SPEED_THRESHOLD: 2.5,
+  STUCK_TIMEOUT_SEC: 2.7,
+  MANUAL_RESET_COOLDOWN_SEC: 3.0,
+  WRONG_WAY_DOT_THRESHOLD: -0.35,
+  WRONG_WAY_MIN_SPEED: 3.5,
+  WRONG_WAY_WARN_SEC: 1.0,
+  WRONG_WAY_RESPAWN_SEC: 3.0,
+  WRONG_WAY_MAX_DIST: 45,
+  RESPAWN_GHOST_SEC: 2.5,
+  RESPAWN_ROLLING_SPEED: 16.5,
+  RESPAWN_HEIGHT_OFFSET: 0.35,
+  SAFE_SPLINE_FALLBACK_T: 0.014,
+  SPAWN_CLEARANCE_RADIUS: 4.2,
+
+  // Zero-Allocation Pool Limits
+  MAX_ACTIVE_SPARKS: 260,
+  MAX_ACTIVE_DEBRIS: 70,
+  DEBRIS_LIFETIME_SEC: 3.2,
+  DEBRIS_FADE_SEC: 0.6,
+  GRAVITY: -22.0
+} as const;
+
+// Named exports for RespawnController compatibility
+export const WRECK_IMPULSE_THRESHOLD = 16.5;
+export const WRECK_HOLD_SEC = TUNING.WRECK_HOLD_SEC;
+export const UPSIDE_DOWN_UP_Y_THRESHOLD = TUNING.OVERTURNED_UP_Y_THRESHOLD;
+export const UPSIDE_DOWN_TIMEOUT_SEC = TUNING.OVERTURNED_WRECK_SEC;
+export const KILL_PLANE_OFFSET = -TUNING.KILL_PLANE_DROP_METERS;
+export const STUCK_SPEED_THRESHOLD = TUNING.STUCK_SPEED_THRESHOLD;
+export const STUCK_TIMEOUT_SEC = TUNING.STUCK_TIMEOUT_SEC;
+export const MANUAL_RESET_COOLDOWN_SEC = TUNING.MANUAL_RESET_COOLDOWN_SEC;
+export const WRONG_WAY_DOT_THRESHOLD = TUNING.WRONG_WAY_DOT_THRESHOLD;
+export const WRONG_WAY_WARN_SEC = TUNING.WRONG_WAY_WARN_SEC;
+export const WRONG_WAY_RESPAWN_SEC = TUNING.WRONG_WAY_RESPAWN_SEC;
+export const WRONG_WAY_MAX_DIST = TUNING.WRONG_WAY_MAX_DIST;
+export const RESPAWN_GHOST_SEC = TUNING.RESPAWN_GHOST_SEC;
+export const RESPAWN_ROLLING_SPEED = 38.0; // MPH
+export const SAFE_SPLINE_FALLBACK_OFFSET = TUNING.SAFE_SPLINE_FALLBACK_T;
+export const RESPAWN_ELEVATION_OFFSET = TUNING.RESPAWN_HEIGHT_OFFSET;
+export const WRECK_NITRO_PENALTY = TUNING.WRECK_NITRO_PENALTY;

@@ -206,9 +206,10 @@ export function createSupercarMesh({
   shadowPlane.position.y = 0.036;
   root.add(shadowPlane);
 
-  // Automotive Metallic Clearcoat Paint (smooth normals catch realistic curved streetlamp reflections!)
+  // Automotive Metallic Clearcoat Paint (vertexColors enabled for bare-metal crash scuffing!)
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: bodyColor,
+    vertexColors: true,
     metalness: 0.72,
     roughness: 0.14,
     clearcoat: HELLCAT_VISUAL_CONFIG.CLEARCOAT_INTENSITY,
@@ -271,8 +272,14 @@ export function createSupercarMesh({
   ];
 
   const mainShellGeom = buildLoftedBodyShell(stations, 36);
+  // Initialize white vertex colors so CrashPhysics can scuff crumpled areas to bare steel!
+  const shellPos = mainShellGeom.getAttribute('position');
+  mainShellGeom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(shellPos.count * 3).fill(1.0), 3));
   const mainShell = new THREE.Mesh(mainShellGeom, paintMat);
   suspensionPivot.add(mainShell);
+
+  const deformableMeshes = [mainShell];
+  const detachableParts = new Map();
 
   // =========================================================================
   // 2. CURVED FLUSH CABIN GLASS (Windshield, Side Windows & Fastback Rear Window)
@@ -327,15 +334,18 @@ export function createSupercarMesh({
   // =========================================================================
   // 3. DUAL-SNORKEL SRT PERFORMANCE HOOD SCOOPS & SATIN-BLACK ACCENT
   // =========================================================================
-  // Subtle sculpted twin hood nostrils + satin-black center hood recess
+  // Subtle sculpted twin hood nostrils + satin-black center hood recess (detachable hood group!)
+  const hoodGroup = new THREE.Group();
   for (const sx of [-0.26, 0.26]) {
     const scoopBody = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.64), paintMat);
     scoopBody.position.set(sx, 0.98, 1.78);
     scoopBody.rotation.x = 0.06;
     const scoopVent = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.055, 0.06), glossBlackMat);
     scoopVent.position.set(sx, 0.97, 2.10);
-    suspensionPivot.add(scoopBody, scoopVent);
+    hoodGroup.add(scoopBody, scoopVent);
   }
+  suspensionPivot.add(hoodGroup);
+  detachableParts.set('hood', hoodGroup);
 
   // =========================================================================
   // 4. INTEGRATED WIDEBODY FENDER FLARES, ROCKER SKIRTS & CHIN SPLITTER
@@ -372,6 +382,7 @@ export function createSupercarMesh({
   const frontSplitter = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.06, 0.46), satinBlackMat);
   frontSplitter.position.set(0, 0.22, 2.48);
   suspensionPivot.add(frontSplitter);
+  detachableParts.set('front_bumper', frontSplitter);
 
   const guardMat = new THREE.MeshStandardMaterial({ color: 0xf2c200, roughness: 0.35 });
   const guardL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.065, 0.09), guardMat);
@@ -380,7 +391,7 @@ export function createSupercarMesh({
   guardR.position.x = 0.88;
   suspensionPivot.add(guardL, guardR);
 
-  // Aerodynamic contoured side mirrors
+  // Aerodynamic contoured side mirrors (detachable!)
   const mirrorGeom = new THREE.SphereGeometry(0.11, 12, 10);
   mirrorGeom.scale(1.2, 0.58, 0.85);
   const mirrorL = new THREE.Mesh(mirrorGeom, paintMat);
@@ -388,6 +399,8 @@ export function createSupercarMesh({
   const mirrorR = mirrorL.clone();
   mirrorR.position.x = 1.02;
   suspensionPivot.add(mirrorL, mirrorR);
+  detachableParts.set('mirror_left', mirrorL);
+  detachableParts.set('mirror_right', mirrorR);
 
   // =========================================================================
   // 5. FRONT FASCIA: ANGRY GRILLE + QUAD ROUND LED HALO / AIR-CATCHER HEADLIGHTS
@@ -517,10 +530,11 @@ export function createSupercarMesh({
   activeWingPivot.add(lipSpoiler);
   suspensionPivot.add(activeWingPivot);
 
-  // Rear Satin-Black Lower Diffuser Valence + 4 Vertical Aero Diffuser Fins
+  // Rear Satin-Black Lower Diffuser Valence + 4 Vertical Aero Diffuser Fins (detachable rear bumper!)
   const rearValence = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.22, 0.14), satinBlackMat);
   rearValence.position.set(0, 0.34, -2.52);
   suspensionPivot.add(rearValence);
+  detachableParts.set('rear_bumper', rearValence);
   for (const fx of [-0.36, -0.12, 0.12, 0.36]) {
     const fin = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.19, 0.18), satinBlackMat);
     fin.position.set(fx, 0.31, -2.56);
@@ -718,6 +732,10 @@ export function createSupercarMesh({
     steerPivot.add(spinGroup, caliper);
     root.add(steerPivot);
 
+    if (wd.front) {
+      detachableParts.set(wd.x < 0 ? 'wheel_FL' : 'wheel_FR', steerPivot);
+    }
+
     wheels.push({ steerPivot, spinGroup, isFront: wd.front, baseY: wd.y, side: Math.sign(wd.x) });
   }
 
@@ -729,6 +747,8 @@ export function createSupercarMesh({
     taillightMat,
     rotorMat,
     flames: [flameL, flameR],
-    backfires: [backfireL, backfireR]
+    backfires: [backfireL, backfireR],
+    deformableMeshes,
+    detachableParts
   };
 }

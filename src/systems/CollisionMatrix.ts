@@ -1,44 +1,49 @@
 /**
- * Bitmask Collision Layer System controlling what each vehicle state collides with.
- * During GHOST_RECOVERY, the vehicle passes harmlessly through TRAFFIC and RIVAL
- * while still colliding normally with ROAD, RAMP, and SOLID_HAZARD walls.
+ * Strict Bitmask Collision Layer Matrix:
+ * - DEBRIS collides ONLY with ROAD & SOLID_HAZARD (never snags PLAYER, RIVAL, or TRAFFIC wheels!)
+ * - GHOST_RECOVERY passes harmlessly through TRAFFIC & RIVAL while colliding with ROAD, RAMP & SOLID_HAZARD.
  */
 export const CollisionLayer = {
-  NONE:         0,
-  ROAD:         1 << 0, // 1
-  RAMP:         1 << 1, // 2
-  SOLID_HAZARD: 1 << 2, // 4
-  DESTRUCTIBLE: 1 << 3, // 8
-  TRAFFIC:      1 << 4, // 16
-  RIVAL:        1 << 5, // 32
-  PLAYER:       1 << 6  // 64
+  NONE:                 0,
+  ROAD:                 1 << 0,
+  RAMP_SURFACE:         1 << 1,
+  SOLID_HAZARD:         1 << 2,
+  DESTRUCTIBLE_TRIGGER: 1 << 3,
+  ZONE_TRIGGER:         1 << 4,
+  TRAFFIC:              1 << 5,
+  RIVAL:                1 << 6,
+  PLAYER:               1 << 7,
+  DEBRIS:               1 << 8,
+  // Legacy aliases for backward compatibility
+  RAMP:                 1 << 1,
+  DESTRUCTIBLE:         1 << 3
 } as const;
 
 export const COLLISION_MASKS = {
-  /** Standard active racing mask: collides with everything */
   DRIVING:
     CollisionLayer.ROAD |
-    CollisionLayer.RAMP |
+    CollisionLayer.RAMP_SURFACE |
     CollisionLayer.SOLID_HAZARD |
-    CollisionLayer.DESTRUCTIBLE |
+    CollisionLayer.DESTRUCTIBLE_TRIGGER |
+    CollisionLayer.ZONE_TRIGGER |
     CollisionLayer.TRAFFIC |
     CollisionLayer.RIVAL,
 
-  /** Wrecked hull mask: interacts only with static world geometry */
   WRECKED:
     CollisionLayer.ROAD |
     CollisionLayer.SOLID_HAZARD,
 
-  /**
-   * Post-respawn ghost invulnerability mask (RESPAWN_GHOST_SEC):
-   * Passes harmlessly through TRAFFIC and RIVAL vehicles while still
-   * colliding normally with ROAD, RAMP, DESTRUCTIBLE, and SOLID_HAZARD walls.
-   */
   GHOST_RECOVERY:
     CollisionLayer.ROAD |
-    CollisionLayer.RAMP |
+    CollisionLayer.RAMP_SURFACE |
     CollisionLayer.SOLID_HAZARD |
-    CollisionLayer.DESTRUCTIBLE
+    CollisionLayer.DESTRUCTIBLE_TRIGGER |
+    CollisionLayer.ZONE_TRIGGER,
+
+  /** Shattered crates, cones & detached bumpers ONLY hit road & solid walls — NEVER vehicle wheels! */
+  DEBRIS:
+    CollisionLayer.ROAD |
+    CollisionLayer.SOLID_HAZARD
 } as const;
 
 export function maskCollidesWith(mask: number, layer: number): boolean {

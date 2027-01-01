@@ -31,6 +31,7 @@ export class TrackWorldBuilder {
     this.buildThemedScenery(pbrTextures);
     this.buildTunnels();
     this.buildStuntRamps();
+    this.buildARChevrons();
     this.buildDestructibleProps();
     this.buildSolidHazards();
   }
@@ -504,6 +505,53 @@ export class TrackWorldBuilder {
         type: rDef.type,
         cooldown: 0
       });
+    }
+  }
+
+  /**
+   * Builds diegetic illuminated AR checkpoint chevrons floating over cliff-jump lips
+   * and sharp hairpins so players read upcoming stunts & corners at 200+ MPH!
+   */
+  buildARChevrons() {
+    const track = this.track;
+    const chevMat = new THREE.MeshBasicMaterial({
+      color: 0x00f0ff,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const cliffMat = new THREE.MeshBasicMaterial({
+      color: 0xffb800,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+
+    const chevShape = new THREE.Shape();
+    chevShape.moveTo(-2.4, -0.5);
+    chevShape.lineTo(0, 1.4);
+    chevShape.lineTo(2.4, -0.5);
+    chevShape.lineTo(1.7, -0.5);
+    chevShape.lineTo(0, 0.82);
+    chevShape.lineTo(-1.7, -0.5);
+    chevShape.closePath();
+    const chevGeom = new THREE.ShapeGeometry(chevShape);
+
+    // Place floating AR chevrons over cliff zones and every 25% checkpoint
+    const markers = [0.25, 0.50, 0.75];
+    for (const cz of track.def.cliffZones) markers.push(cz.startT);
+
+    for (const t of markers) {
+      const frame = track.getFrameAt(t);
+      const isCliff = track.isInCliffZone(t);
+      const m = new THREE.Mesh(chevGeom, isCliff ? cliffMat : chevMat);
+      m.position.set(frame.point.x, frame.point.y + (isCliff ? 5.2 : 6.4), frame.point.z);
+      m.rotation.y = Math.atan2(frame.tangent.x, frame.tangent.z);
+      this.group.add(m);
     }
   }
 

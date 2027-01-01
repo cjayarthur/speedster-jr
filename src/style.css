@@ -820,9 +820,22 @@ html, body {
   font-family: 'Orbitron', sans-serif;
   font-size: 46px;
   font-weight: 900;
+  font-style: italic;
   line-height: 1;
   color: #ffffff;
   text-shadow: 0 0 18px rgba(0, 240, 255, 0.5);
+}
+
+.speed-num.speed-glitch {
+  color: #ff4455;
+  text-shadow: -2px 0 #00f0ff, 2px 0 #ff1e44;
+  animation: speedGlitch 0.14s steps(2) infinite;
+}
+
+@keyframes speedGlitch {
+  0% { transform: translate(0, 0); }
+  50% { transform: translate(-2px, 1px); }
+  100% { transform: translate(2px, -1px); }
 }
 
 .speed-unit {

@@ -29,6 +29,7 @@ export class GameHUD {
     // Race HUD
     this.posEl = document.getElementById('hud-pos');
     this.lapEl = document.getElementById('hud-lap');
+    this.kdEl = document.getElementById('hud-kd');
     this.timeEl = document.getElementById('hud-time');
     this.speedEl = document.getElementById('hud-speed');
     this.gearEl = document.getElementById('hud-gear');
@@ -329,8 +330,10 @@ export class GameHUD {
     }
   }
 
-  update({ playerCar, nitroSystem, aiRacers, raceTime, position, mode, fps }) {
+  update({ playerCar, nitroSystem, aiRacers, raceTime, position, mode, fps, takedownCount = 0, engineGlitch = 0 }) {
     this.speedEl.textContent = Math.round(playerCar.speedMph);
+    this.speedEl.classList.toggle('speed-glitch', engineGlitch > 0.5);
+    if (this.kdEl) this.kdEl.textContent = String(takedownCount);
     this.gearEl.textContent = playerCar.gear;
 
     const rpmRatio = Math.max(0, Math.min(1, (playerCar.rpm - 800) / 6000));
