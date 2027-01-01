@@ -33,6 +33,13 @@ html, body {
   height: 100dvh;
 }
 
+.gp-focus {
+  outline: 3px solid #00f0ff !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 26px rgba(0, 240, 255, 0.78) !important;
+  transform: scale(1.03);
+}
+
 .hidden {
   display: none !important;
 }

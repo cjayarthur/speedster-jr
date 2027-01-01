@@ -39,6 +39,7 @@ import { RacingVFXSystem } from './vfxSystem.js';
 import { createNightCityEnvironment } from './environmentIBL.js';
 import { RespawnController } from './systems/RespawnController.ts';
 import { CollisionLayer } from './systems/CollisionMatrix.ts';
+import { GamepadMenuNavigator } from './gamepadMenuNav.js';
 
 // ============================================================================
 // 1. AUTOMATIC PHONE DETECTION, RENDERER, SCENE & NIGHT ATMOSPHERE
@@ -75,7 +76,8 @@ const isMobileDevice = initialLayout.phone;
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.setSize(initialLayout.width, initialLayout.height);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileDevice ? 1.25 : 1.75));
+// Cap mobile pixelRatio to 1.0 so phones run at silky 60 FPS instead of choking on 3x Retina fillrate!
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileDevice ? 1.0 : 1.75));
 renderer.toneMapping = THREE.NoToneMapping;
 
 const scene = new THREE.Scene();
@@ -134,10 +136,11 @@ const pbrTextures = {
   barrier: createBarrierPBR()
 };
 
-const vfxSystem = new RacingVFXSystem(scene);
-const postProcessing = new PostProcessingPipeline(renderer, scene, camera);
+const vfxSystem = new RacingVFXSystem(scene, isMobileDevice);
+const postProcessing = new PostProcessingPipeline(renderer, scene, camera, isMobileDevice);
 const nitroSystem = new NitroSystem();
 const inputController = new InputController();
+const gamepadMenuNav = new GamepadMenuNavigator();
 const audioSynth = new RacingAudioSynth();
 
 let track = new RaceTrack(MAP_DEFINITIONS[0]);
@@ -547,8 +550,11 @@ let fpsAccum = 0;
 let currentFps = 60;
 let nitroEffectSmooth = 0;
 
+let totalFramesRendered = 0;
+
 function animate() {
   requestAnimationFrame(animate);
+  totalFramesRendered++;
 
   const rawDt = Math.min(0.05, clock.getDelta());
   const elapsed = clock.getElapsedTime();
@@ -564,10 +570,13 @@ function animate() {
     fpsAccum = 0;
   }
 
-  const input = inputController.update();
+  const input = inputController.update(rawDt);
   hud.updateControllerStatus(inputController);
 
-  if (input.cameraJustPressed) cameraMode = (cameraMode + 1) % 4;
+  // Full Bluetooth / USB Controller Menu Navigation & Selection
+  gamepadMenuNav.update(gameState, input, inputController.isGamepadConnected);
+
+  if (input.cameraJustPressed && gameState === 'playing') cameraMode = (cameraMode + 1) % 4;
   if (input.gfxJustPressed) hud.toggleGfxPanel();
   if (input.muteJustPressed) {
     audioSynth.init();
@@ -579,6 +588,10 @@ function animate() {
   }
   if (input.startJustPressed && gameState === 'menu') {
     startSession('race');
+  }
+  if (input.backJustPressed && (gameState === 'playing' || gameState === 'countdown')) {
+    gameState = 'menu';
+    hud.showTitle();
   }
 
   if (gameState === 'countdown') {
@@ -757,7 +770,10 @@ function animate() {
     });
   }
 
-  reflectionRoad.update(renderer, scene, camera);
+  // On phones, throttle the expensive second planar-reflection pass to every 4th frame for smooth 60 FPS!
+  if (!isMobileDevice || (totalFramesRendered % 4 === 0)) {
+    reflectionRoad.update(renderer, scene, camera);
+  }
   postProcessing.render();
 }
 
@@ -766,7 +782,7 @@ function handleViewportResize() {
   camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, phone ? 1.25 : 1.75));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, phone ? 1.0 : 1.75));
   postProcessing.resize(w, h);
 }
 

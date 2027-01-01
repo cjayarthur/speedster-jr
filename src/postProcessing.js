@@ -60,7 +60,8 @@ const ColorGradingShader = {
     uCrashFlash: { value: 0.0 },
     uTime: { value: 0.0 },
     uSpeedNorm: { value: 0.0 },
-    uRadialBlur: { value: 0.0 }
+    uRadialBlur: { value: 0.0 },
+    uMobileFast: { value: 0.0 }
   },
   vertexShader: `
     varying vec2 vUv;
@@ -83,6 +84,7 @@ const ColorGradingShader = {
     uniform float uTime;
     uniform float uSpeedNorm;
     uniform float uRadialBlur;
+    uniform float uMobileFast;
 
     varying vec2 vUv;
 
@@ -120,22 +122,24 @@ const ColorGradingShader = {
     }
 
     void main() {
-      // NFS 2015 Raindrops on Virtual Camera Lens (refract city lights, clear near center)
       vec2 dir = vUv - vec2(0.5);
       float dist = length(dir);
-      float edgeMask = smoothstep(0.18, 0.58, dist);
-      vec2 dropOffset = rainDropsLayer(vUv, uTime) * edgeMask * (0.75 + uSpeedNorm * 0.55);
-      vec2 uv = clamp(vUv + dropOffset, 0.002, 0.998);
+      vec2 uv = vUv;
 
-      // Radial Chromatic Aberration + Peripheral Radial Motion Blur (NFS Sense of Speed!)
+      // Skip expensive raindrop refraction & 5-tap radial blur on mobile GPUs for silky 60 FPS!
+      if (uMobileFast < 0.5) {
+        float edgeMask = smoothstep(0.18, 0.58, dist);
+        vec2 dropOffset = rainDropsLayer(vUv, uTime) * edgeMask * (0.75 + uSpeedNorm * 0.55);
+        uv = clamp(vUv + dropOffset, 0.002, 0.998);
+      }
+
       vec2 offset = dir * dist * uChromaticAberration;
       float r = texture2D(tDiffuse, uv + offset).r;
       float g = texture2D(tDiffuse, uv).g;
       float b = texture2D(tDiffuse, uv - offset).b;
       vec3 col = vec3(r, g, b);
 
-      // 5-tap peripheral radial velocity blur (zero blur at center, ramps smoothly toward edges)
-      if (uRadialBlur > 0.001) {
+      if (uMobileFast < 0.5 && uRadialBlur > 0.001) {
         float periph = smoothstep(0.22, 0.72, dist);
         vec2 stepVec = dir * (uRadialBlur * periph);
         vec3 acc = col * 0.40;
@@ -178,29 +182,30 @@ const ColorGradingShader = {
  * Composes RenderPass -> UnrealBloomPass (Emissive Bloom) -> Custom ColorGradingPass.
  */
 export class PostProcessingPipeline {
-  constructor(renderer, scene, camera) {
+  constructor(renderer, scene, camera, isMobile = false) {
     const width = window.innerWidth;
     const height = window.innerHeight;
+    this.isMobile = isMobile;
 
     this.composer = new EffectComposer(renderer);
     this.renderPass = new RenderPass(scene, camera);
     this.composer.addPass(this.renderPass);
 
-    // Filmic Photorealistic Bloom: high threshold (1.05) so only genuine HDR light sources bloom
+    // Half-resolution bloom on mobile GPUs cuts fillrate cost by 75% while staying crisp!
+    const bloomW = isMobile ? Math.max(256, Math.floor(width * 0.5)) : width;
+    const bloomH = isMobile ? Math.max(256, Math.floor(height * 0.5)) : height;
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
-      0.52,  // restrained filmic strength
-      0.42,  // tight realistic halo radius
-      1.05   // strict HDR luminance threshold
+      new THREE.Vector2(bloomW, bloomH),
+      0.52,
+      0.42,
+      1.05
     );
     this.composer.addPass(this.bloomPass);
 
-    // Color Grading + ACES Filmic + Dynamic Chromatic Aberration
-    // Color Grading + ACES Filmic + Dynamic Chromatic Aberration + Peripheral Radial Blur
     this.gradePass = new ShaderPass(ColorGradingShader);
+    this.gradePass.uniforms.uMobileFast.value = isMobile ? 1.0 : 0.0;
     this.composer.addPass(this.gradePass);
 
-    // Expose base exposure so tunnel exit eye-adaptation glare can spike & recover smoothly
     this.baseExposure = 1.10;
     this.baseBloomStrength = 0.52;
   }
@@ -248,7 +253,9 @@ export class PostProcessingPipeline {
 
   resize(width, height) {
     this.composer.setSize(width, height);
-    this.bloomPass.resolution.set(width, height);
+    const bloomW = this.isMobile ? Math.max(256, Math.floor(width * 0.5)) : width;
+    const bloomH = this.isMobile ? Math.max(256, Math.floor(height * 0.5)) : height;
+    this.bloomPass.resolution.set(bloomW, bloomH);
   }
 
   render() {

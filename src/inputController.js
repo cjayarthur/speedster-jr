@@ -1,8 +1,10 @@
 /**
- * Unified Input Controller supporting Bluetooth Gamepads (Web Gamepad API)
- * — PS5 DualSense, Xbox Wireless, Switch Pro, 8BitDo, Generic HID —
- * with analog triggers, steering deadzone/response curve, dual-rumble haptics,
- * and seamless Keyboard fallback.
+ * Universal Input Controller supporting:
+ * - Bluetooth & USB Gamepads on Windows (HP/Dell/etc.), macOS, iOS & Android
+ *   (XInput, DualSense, DualShock 4, Switch Pro, 8BitDo, & DirectInput non-standard mappings)
+ * - Smart active-slot switching (never gets stuck on phantom Windows HID devices!)
+ * - Full UI menu navigation (D-pad / Left Stick + A/Cross confirm + B/Circle back)
+ * - Keyboard + Multi-touch mobile controls
  */
 export class InputController {
   constructor() {
@@ -13,9 +15,9 @@ export class InputController {
 
     // Normalized live control state
     this.state = {
-      throttle: 0,      // 0..1
-      brake: 0,         // 0..1
-      steer: 0,         // -1 (left) .. +1 (right)
+      throttle: 0,
+      brake: 0,
+      steer: 0,
       handbrake: false,
       nitro: false,
       nitroJustPressed: false,
@@ -23,19 +25,32 @@ export class InputController {
       resetJustPressed: false,
       gfxJustPressed: false,
       muteJustPressed: false,
-      startJustPressed: false
+      startJustPressed: false,
+      backJustPressed: false,
+      // Menu navigation edge triggers (D-pad / Left Stick / A confirm / B back)
+      uiUp: false,
+      uiDown: false,
+      uiLeft: false,
+      uiRight: false,
+      uiConfirm: false,
+      uiBack: false
     };
 
-    // Previous button states for edge detection
     this.prevPadButtons = {
       cam: false,
       reset: false,
       start: false,
-      nitro: false
+      back: false,
+      nitro: false,
+      confirm: false,
+      uiBack: false
     };
 
-    // Baseline resting trigger calibration (prevents macOS Bluetooth controller trigger drift!)
-    this.triggerUnlocked = { r2: false, l2: false };
+    // UI stick/dpad repeat cooldown so menu selection feels crisp, not hyper-fast
+    this.uiNavCooldown = 0;
+
+    // Per-controller resting trigger calibration (fixes Windows DirectInput -1..+1 / 0.5 bias)
+    this.padCalibrations = new Map();
     this.lastRumbleTime = 0;
 
     // Multi-touch mobile phone controls state
@@ -82,19 +97,21 @@ export class InputController {
     });
 
     window.addEventListener('gamepadconnected', (e) => {
-      this.activeGamepadIndex = e.gamepad.index;
-      this.gamepadName = this.formatGamepadName(e.gamepad.id);
-      this.isGamepadConnected = true;
-      this.rumble(120, 0.25, 0.45);
+      // Only auto-select if it has enough buttons/axes to be a real game controller
+      if (e.gamepad.buttons.length >= 8) {
+        this.activeGamepadIndex = e.gamepad.index;
+        this.gamepadName = this.formatGamepadName(e.gamepad.id);
+        this.isGamepadConnected = true;
+        this.rumble(100, 0.25, 0.4);
+      }
     });
 
     window.addEventListener('gamepaddisconnected', (e) => {
+      this.padCalibrations.delete(e.gamepad.index);
       if (this.activeGamepadIndex === e.gamepad.index) {
         this.activeGamepadIndex = null;
         this.gamepadName = '';
         this.isGamepadConnected = false;
-        this.triggerUnlocked.r2 = false;
-        this.triggerUnlocked.l2 = false;
       }
     });
   }
@@ -154,17 +171,13 @@ export class InputController {
     return clean.length > 28 ? clean.slice(0, 28) + '…' : clean.toUpperCase();
   }
 
-  applyDeadzone(val, deadzone = 0.08) {
+  applyDeadzone(val, deadzone = 0.10) {
     if (Math.abs(val) < deadzone) return 0;
     const sign = Math.sign(val);
     const norm = (Math.abs(val) - deadzone) / (1 - deadzone);
-    // Slight non-linear response curve for precise high-speed steering
     return sign * Math.pow(norm, 1.35);
   }
 
-  /**
-   * Triggers Dual-Rumble haptic feedback on supported Bluetooth controllers.
-   */
   rumble(durationMs = 100, weakMagnitude = 0.3, strongMagnitude = 0.5) {
     const now = performance.now();
     if (now - this.lastRumbleTime < 55) return;
@@ -188,9 +201,84 @@ export class InputController {
   }
 
   /**
-   * Polls keyboard + Bluetooth gamepad each frame.
+   * Checks if a gamepad has active user input (prevents Windows phantom HID devices
+   * from hijacking slot 0 on HP/Windows laptops!).
    */
-  update() {
+  hasActiveInput(gp) {
+    if (!gp || !gp.connected) return false;
+    for (let i = 0; i < gp.buttons.length; i++) {
+      if (gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.35)) return true;
+    }
+    if (gp.axes.length > 0 && Math.abs(gp.axes[0]) > 0.25) return true;
+    if (gp.axes.length > 1 && Math.abs(gp.axes[1]) > 0.25) return true;
+    return false;
+  }
+
+  /**
+   * Reads trigger value across BOTH W3C standard (XInput/macOS) AND Windows DirectInput
+   * non-standard controllers (which often map R2/L2 onto axes[5]/axes[4] or axes[2]).
+   */
+  readTriggers(gp) {
+    let cal = this.padCalibrations.get(gp.index);
+    if (!cal) {
+      cal = {
+        r2Rest: gp.buttons[7] ? gp.buttons[7].value : 0,
+        l2Rest: gp.buttons[6] ? gp.buttons[6].value : 0,
+        axis5Rest: gp.axes.length > 5 ? gp.axes[5] : 0,
+        axis4Rest: gp.axes.length > 4 ? gp.axes[4] : 0
+      };
+      this.padCalibrations.set(gp.index, cal);
+    }
+
+    const DEADZONE = 0.12;
+    let r2 = 0;
+    let l2 = 0;
+
+    // 1. Standard W3C buttons[7] (R2/RT) & buttons[6] (L2/LT)
+    if (gp.buttons[7]) {
+      const v = gp.buttons[7].value;
+      if (v < cal.r2Rest) cal.r2Rest = v; // Track true resting minimum
+      const delta = v - cal.r2Rest;
+      if (delta > DEADZONE) r2 = Math.min(1, (delta - DEADZONE) / Math.max(0.2, 1 - cal.r2Rest - DEADZONE));
+      else if (gp.buttons[7].pressed) r2 = 1;
+    }
+
+    if (gp.buttons[6]) {
+      const v = gp.buttons[6].value;
+      if (v < cal.l2Rest) cal.l2Rest = v;
+      const delta = v - cal.l2Rest;
+      if (delta > DEADZONE) l2 = Math.min(1, (delta - DEADZONE) / Math.max(0.2, 1 - cal.l2Rest - DEADZONE));
+      else if (gp.buttons[6].pressed) l2 = 1;
+    }
+
+    // 2. Windows DirectInput fallback: some controllers report triggers on axes[5] / axes[4] (-1 at rest -> +1 pressed)
+    if (gp.mapping !== 'standard' && gp.axes.length > 5) {
+      const a5 = gp.axes[5];
+      if (a5 < cal.axis5Rest) cal.axis5Rest = a5;
+      if (cal.axis5Rest < -0.5) {
+        const norm5 = (a5 - cal.axis5Rest) / (1 - cal.axis5Rest);
+        if (norm5 > DEADZONE) r2 = Math.max(r2, Math.min(1, (norm5 - DEADZONE) / (1 - DEADZONE)));
+      }
+      const a4 = gp.axes[4];
+      if (a4 < cal.axis4Rest) cal.axis4Rest = a4;
+      if (cal.axis4Rest < -0.5) {
+        const norm4 = (a4 - cal.axis4Rest) / (1 - cal.axis4Rest);
+        if (norm4 > DEADZONE) l2 = Math.max(l2, Math.min(1, (norm4 - DEADZONE) / (1 - DEADZONE)));
+      }
+    }
+
+    // 3. Universal D-Pad Up / Down throttle/brake fallback for older DirectInput gamepads
+    const dpadUp = !!(gp.buttons[12] && gp.buttons[12].pressed);
+    const dpadDown = !!(gp.buttons[13] && gp.buttons[13].pressed);
+    if (dpadUp) r2 = Math.max(r2, 1);
+    if (dpadDown) l2 = Math.max(l2, 1);
+
+    return { padThrottle: r2, padBrake: l2 };
+  }
+
+  update(dt = 0.016) {
+    if (this.uiNavCooldown > 0) this.uiNavCooldown = Math.max(0, this.uiNavCooldown - dt);
+
     // 1. Read keyboard + mobile multi-touch buttons
     const kThrottle = (this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.touchState.gas) ? 1 : 0;
     const kBrake = (this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touchState.brake) ? 1 : 0;
@@ -206,18 +294,26 @@ export class InputController {
     let handbrake = kHandbrake;
     let nitro = kNitro;
 
-    // 2. Poll Bluetooth Gamepads
+    // 2. Poll ALL Gamepads (Smart Active-Slot Switching fixes Windows/HP phantom HID devices!)
     if (navigator.getGamepads) {
       const pads = navigator.getGamepads();
-      let gp = this.activeGamepadIndex !== null ? pads[this.activeGamepadIndex] : null;
 
-      if (!gp) {
+      // If any connected gamepad with >= 8 buttons has active input, switch to it immediately!
+      for (let i = 0; i < pads.length; i++) {
+        const cand = pads[i];
+        if (cand && cand.connected && cand.buttons.length >= 8 && this.hasActiveInput(cand)) {
+          this.activeGamepadIndex = i;
+          break;
+        }
+      }
+
+      let gp = this.activeGamepadIndex !== null ? pads[this.activeGamepadIndex] : null;
+      if (!gp || !gp.connected) {
+        gp = null;
         for (let i = 0; i < pads.length; i++) {
-          if (pads[i] && pads[i].connected) {
+          if (pads[i] && pads[i].connected && pads[i].buttons.length >= 8) {
             gp = pads[i];
             this.activeGamepadIndex = i;
-            this.gamepadName = this.formatGamepadName(gp.id);
-            this.isGamepadConnected = true;
             break;
           }
         }
@@ -227,56 +323,72 @@ export class InputController {
         this.isGamepadConnected = true;
         this.gamepadName = this.formatGamepadName(gp.id);
 
-        // Standard Gamepad Mapping:
-        // Axes[0] = Left Stick X, Buttons[7] = R2/RT, Buttons[6] = L2/LT
-        // Buttons[0] = Cross/A (NOS), Buttons[1] = Circle/B or Buttons[5] = RB/R1 (Handbrake)
-        // Buttons[3] = Triangle/Y (Camera), Buttons[4] = LB/L1 (Reset), Buttons[9] = Start/Options
-        const btn = (idx) => (gp.buttons[idx] ? gp.buttons[idx].value : 0);
-        const pressed = (idx) => !!(gp.buttons[idx] && (gp.buttons[idx].pressed || gp.buttons[idx].value > 0.35));
+        const pressed = (idx) => !!(gp.buttons[idx] && (gp.buttons[idx].pressed || gp.buttons[idx].value > 0.4));
 
-        const padSteer = this.applyDeadzone(gp.axes[0] || 0, 0.08);
-        // D-pad left/right fallback
-        const dpadSteer = (pressed(15) ? 1 : 0) - (pressed(14) ? 1 : 0);
-        const combinedPadSteer = Math.abs(padSteer) > 0.01 ? padSteer : dpadSteer;
+        const stickX = this.applyDeadzone(gp.axes[0] || 0, 0.12);
+        const stickY = this.applyDeadzone(gp.axes[1] || 0, 0.18);
+        const dpadLeft = pressed(14);
+        const dpadRight = pressed(15);
+        const dpadUp = pressed(12);
+        const dpadDown = pressed(13);
 
-        const rawR2 = btn(7);
-        const rawL2 = btn(6);
+        const dpadSteer = (dpadRight ? 1 : 0) - (dpadLeft ? 1 : 0);
+        const combinedPadSteer = Math.abs(stickX) > 0.01 ? stickX : dpadSteer;
 
-        // Unlock each analog trigger only after it has been observed at rest (< 0.12)
-        // or actively pressed (> 0.65), preventing resting 0.5 bias on some Bluetooth controllers.
-        if (rawR2 < 0.12 || rawR2 > 0.65) this.triggerUnlocked.r2 = true;
-        if (rawL2 < 0.12 || rawL2 > 0.65) this.triggerUnlocked.l2 = true;
-
-        const TRIGGER_DEADZONE = 0.14;
-        const padThrottle = this.triggerUnlocked.r2 && rawR2 > TRIGGER_DEADZONE
-          ? (rawR2 - TRIGGER_DEADZONE) / (1 - TRIGGER_DEADZONE)
-          : 0;
-        const padBrake = this.triggerUnlocked.l2 && rawL2 > TRIGGER_DEADZONE
-          ? (rawL2 - TRIGGER_DEADZONE) / (1 - TRIGGER_DEADZONE)
-          : 0;
+        const { padThrottle, padBrake } = this.readTriggers(gp);
 
         if (Math.abs(combinedPadSteer) > 0.01) steer = combinedPadSteer;
         if (padThrottle > 0) throttle = Math.max(throttle, padThrottle);
         if (padBrake > 0) brake = Math.max(brake, padBrake);
 
-        const nitroNow = pressed(0) || pressed(2);          // Cross/A or Square/X -> Manual Tap NOS
+        // Driving action buttons
+        const nitroNow = pressed(0) || pressed(2);          // A/Cross or X/Square -> Manual Tap NOS
         if (nitroNow) nitro = true;
         if (nitroNow && !this.prevPadButtons.nitro) this.state.nitroJustPressed = true;
         this.prevPadButtons.nitro = nitroNow;
 
-        if (pressed(1) || pressed(5)) handbrake = true;      // Circle/B or R1/RB -> Handbrake Drift
+        if (pressed(1) || pressed(5)) handbrake = true;     // B/Circle or RB/R1 -> Handbrake Drift
 
-        const camNow = pressed(3);                           // Triangle/Y -> Camera
-        const resetNow = pressed(4);                         // L1/LB -> Reset
-        const startNow = pressed(9);                         // Start/Options
+        const camNow = pressed(3);                          // Y/Triangle -> Camera
+        const resetNow = pressed(4);                        // LB/L1 -> Reset
+        const startNow = pressed(9);                        // Start / Options
+        const backNow = pressed(8);                         // Back / Select / View
 
         if (camNow && !this.prevPadButtons.cam) this.state.cameraJustPressed = true;
         if (resetNow && !this.prevPadButtons.reset) this.state.resetJustPressed = true;
         if (startNow && !this.prevPadButtons.start) this.state.startJustPressed = true;
+        if (backNow && !this.prevPadButtons.back) this.state.backJustPressed = true;
 
         this.prevPadButtons.cam = camNow;
         this.prevPadButtons.reset = resetNow;
         this.prevPadButtons.start = startNow;
+        this.prevPadButtons.back = backNow;
+
+        // Menu Navigation (D-pad or Left Stick with crisp repeat delay)
+        if (this.uiNavCooldown <= 0) {
+          if (dpadLeft || stickX < -0.55) {
+            this.state.uiLeft = true;
+            this.uiNavCooldown = 0.22;
+          } else if (dpadRight || stickX > 0.55) {
+            this.state.uiRight = true;
+            this.uiNavCooldown = 0.22;
+          } else if (dpadUp || stickY < -0.55) {
+            this.state.uiUp = true;
+            this.uiNavCooldown = 0.22;
+          } else if (dpadDown || stickY > 0.55) {
+            this.state.uiDown = true;
+            this.uiNavCooldown = 0.22;
+          }
+        }
+
+        const confirmNow = pressed(0); // A / Cross confirms menu selection
+        const uiBackNow = pressed(1);  // B / Circle backs out
+        if (confirmNow && !this.prevPadButtons.confirm) this.state.uiConfirm = true;
+        if (uiBackNow && !this.prevPadButtons.uiBack) this.state.uiBack = true;
+        this.prevPadButtons.confirm = confirmNow;
+        this.prevPadButtons.uiBack = uiBackNow;
+      } else {
+        this.isGamepadConnected = false;
       }
     }
 
@@ -296,5 +408,12 @@ export class InputController {
     this.state.gfxJustPressed = false;
     this.state.muteJustPressed = false;
     this.state.startJustPressed = false;
+    this.state.backJustPressed = false;
+    this.state.uiUp = false;
+    this.state.uiDown = false;
+    this.state.uiLeft = false;
+    this.state.uiRight = false;
+    this.state.uiConfirm = false;
+    this.state.uiBack = false;
   }
 }

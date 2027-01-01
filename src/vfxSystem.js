@@ -9,7 +9,7 @@ import * as THREE from 'three';
  * 5. Emissive Crash Sparks & Tumbling Carbon/Glass Debris Shards
  */
 export class RacingVFXSystem {
-  constructor(scene) {
+  constructor(scene, isMobile = false) {
     this.scene = scene;
     this.dummy = new THREE.Object3D();
     this.color = new THREE.Color();
@@ -17,13 +17,13 @@ export class RacingVFXSystem {
     // =========================================================================
     // 1. NFS 2015 TAILLIGHT RIBBON LIGHT-TRAILS (Left & Right glowing red streaks)
     // =========================================================================
-    this.trailLength = 26;
+    this.trailLength = isMobile ? 16 : 26;
     this.taillightTrails = [this.createTaillightRibbon(scene), this.createTaillightRibbon(scene)];
 
     // =========================================================================
     // 2. 3D MIDNIGHT RAIN STREAKS + PERIPHERAL AERODYNAMIC SPEED STREAKS
     // =========================================================================
-    this.rainCount = 260;
+    this.rainCount = isMobile ? 85 : 260;
     this.rainDrops = [];
     const rainGeom = new THREE.BoxGeometry(0.018, 1.35, 0.018);
     const rainMat = new THREE.MeshBasicMaterial({
