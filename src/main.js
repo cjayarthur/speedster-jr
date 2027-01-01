@@ -37,6 +37,8 @@ import { RacingAudioSynth } from './audioSynth.js';
 import { GameHUD } from './hud.js';
 import { RacingVFXSystem } from './vfxSystem.js';
 import { createNightCityEnvironment } from './environmentIBL.js';
+import { RespawnController } from './systems/RespawnController.ts';
+import { CollisionLayer } from './systems/CollisionMatrix.ts';
 
 // ============================================================================
 // 1. AUTOMATIC PHONE DETECTION, RENDERER, SCENE & NIGHT ATMOSPHERE
@@ -162,6 +164,56 @@ const aiRacers = createAIRivals(scene, track, pbrTextures.carbon, volumetricLigh
 const trafficManager = new TrafficManager(scene, track);
 
 let hud = null;
+let lastWrongWayBeepMs = 0;
+
+// Modular Respawn & Track Recovery System (Player Hellcat + all 6 AI Rivals)
+const respawnController = new RespawnController(track, {
+  onWrongWayWarning(active) {
+    if (hud) hud.setWrongWayWarning(active);
+    if (active) {
+      const nowMs = performance.now();
+      if (nowMs - lastWrongWayBeepMs > 620) {
+        lastWrongWayBeepMs = nowMs;
+        audioSynth.playWrongWayBeep();
+      }
+    }
+  },
+  onWreckStart(_id, reason, isPlayer) {
+    if (isPlayer) {
+      if (hud) hud.setWreckBanner(true, reason === 'CLIFF_FALL' ? 'OUT OF BOUNDS' : 'WRECKED');
+      hitStopTimer = 0.12;
+      crashFlash = 0.95;
+    }
+  },
+  onRespawnComplete(_id, reason, isPlayer) {
+    if (isPlayer) {
+      vfxSystem.resetTrails();
+      if (hud) {
+        hud.setWreckBanner(false);
+        hud.setWrongWayWarning(false);
+        const label =
+          reason === 'WRONG_WAY' ? 'BACK ON TRACK' :
+          reason === 'STUCK' ? 'UNSTUCK RECOVERY' :
+          reason === 'MANUAL_RESET' ? 'TRACK RESET' : 'RECOVERED';
+        hud.spawnActionPopup(label, 'nitro');
+      }
+    }
+  }
+});
+
+respawnController.registerVehicle('player', playerCar, true);
+aiRacers.forEach((ai, idx) => respawnController.registerVehicle(`rival_${idx}`, ai, false));
+
+function getAllDynamicObstacles() {
+  const list = [{ id: 'player', position: playerCar.position }];
+  aiRacers.forEach((ai, idx) => {
+    if (ai.visual.root.visible) list.push({ id: `rival_${idx}`, position: ai.position });
+  });
+  for (const tv of trafficManager.vehicles) {
+    list.push({ id: 'traffic', position: tv.position });
+  }
+  return list;
+}
 
 function applyMapTheme(mapDef) {
   const th = mapDef.theme;
@@ -188,11 +240,12 @@ function loadMap(mapId) {
   trackWorld.dispose();
   trackWorld = new TrackWorldBuilder(scene, track, pbrTextures);
 
-  // Update Player, AI Rivals & Traffic to the new map
+  // Update Player, AI Rivals, Traffic & RespawnController to the new map
   playerCar.setTrack(track);
   vfxSystem.resetTrails();
   for (const ai of aiRacers) ai.setTrack(track);
   trafficManager.setTrack(track);
+  respawnController.setTrack(track);
 
   if (hud) {
     hud.setActiveTrack(track, {
@@ -245,6 +298,11 @@ function startSession(mode) {
   // Strictly earned grind Nitro (starts at 0 — smash props, drift, near-miss, ramps & knockdowns!)
   nitroSystem.reset(0);
   trackWorld.resetProps();
+  respawnController.resetAll();
+  if (hud) {
+    hud.setWrongWayWarning(false);
+    hud.setWreckBanner(false);
+  }
 
   playerCar.lap = 1;
   playerCar.maxLaps = track.laps;
@@ -303,8 +361,7 @@ const mobileResetBtn = document.getElementById('btn-mobile-reset');
 if (mobileResetBtn) {
   mobileResetBtn.addEventListener('click', () => {
     if (gameState === 'playing') {
-      playerCar.resetToTrack(playerCar.trackT, 0);
-      vfxSystem.resetTrails();
+      respawnController.requestManualReset('player', getAllDynamicObstacles());
     }
   });
 }
@@ -323,10 +380,14 @@ function computePlayerPosition() {
  */
 function resolveCarCollisions() {
   if (gameMode !== 'race') return;
+  // During GHOST_RECOVERY, player passes harmlessly through RIVAL vehicles!
+  if (!respawnController.canCollideWith('player', CollisionLayer.RIVAL)) return;
+
   const minDist = 2.75;
 
-  for (const ai of aiRacers) {
-    if (ai.wreckedTimer > 0) continue;
+  aiRacers.forEach((ai, idx) => {
+    const aiId = `rival_${idx}`;
+    if (ai.wreckedTimer > 0 || !respawnController.canCollideWith(aiId, CollisionLayer.PLAYER)) return;
     const dx = playerCar.position.x - ai.position.x;
     const dz = playerCar.position.z - ai.position.z;
     const dy = Math.abs(playerCar.position.y - ai.position.y);
@@ -349,7 +410,8 @@ function resolveCarCollisions() {
       );
 
       if (isKnockdownHit && ai.triggerKnockdown(Math.sign(nx) || 1)) {
-        // ASPHALT-STYLE KNOCKDOWN!
+        // ASPHALT-STYLE KNOCKDOWN -> AI Rival enters RespawnController recovery!
+        respawnController.triggerWreck(aiId, 'KNOCKDOWN');
         vfxSystem.spawnCrashEffect(contactPos, new THREE.Vector3(nx, 0.3, nz), playerCar.velocity, 1.0, false);
         audioSynth.playKnockdown();
         hitStopTimer = 0.075;
@@ -365,7 +427,7 @@ function resolveCarCollisions() {
         playerCar.crashEvents.push({ position: contactPos, normal: new THREE.Vector3(nx, 0, nz), intensity, isScrape: false });
       }
     }
-  }
+  });
 }
 
 function updateCamera(dt, elapsed) {
@@ -513,8 +575,7 @@ function animate() {
     audioBtn.textContent = on ? 'SFX ON' : 'SFX OFF';
   }
   if (input.resetJustPressed && gameState === 'playing') {
-    playerCar.resetToTrack(playerCar.trackT, 0);
-    vfxSystem.resetTrails();
+    respawnController.requestManualReset('player', getAllDynamicObstacles());
   }
   if (input.startJustPressed && gameState === 'menu') {
     startSession('race');
@@ -564,17 +625,21 @@ function animate() {
         audioSynth.playBackfirePop(0.8);
       }
 
-      // Ramp / Cliff Landing Nitro Rewards & Suspension Bottom-Out SFX!
+      // Ramp / Cliff Landing Nitro Rewards, Bad Landing Wreck & Suspension Bottom-Out SFX!
       if (playerCar.landingEvent) {
         const le = playerCar.landingEvent;
         audioSynth.playLandingThud(le.impactStrength);
         if (inputController.isGamepadConnected) inputController.rumble(140, 0.5, le.impactStrength);
-        if (le.isClean && le.airTime > 0.35) {
-          const airNitro = THREE.MathUtils.clamp(le.airTime * CLIFF_AIRTIME_NITRO_PER_SEC, 6, 12);
-          nitroSystem.award(airNitro, 'airtime', le.airTime > 1.0 ? 'CLIFF JUMP' : 'AIRTIME');
-        }
-        if (le.didBarrelRoll && le.isClean) {
-          nitroSystem.award(BARREL_ROLL_NITRO_REWARD, 'barrel_roll', '360° BARREL ROLL');
+        if (!le.isClean && le.impactStrength > 0.62) {
+          respawnController.triggerWreck('player', 'BAD_LANDING');
+        } else {
+          if (le.isClean && le.airTime > 0.35) {
+            const airNitro = THREE.MathUtils.clamp(le.airTime * CLIFF_AIRTIME_NITRO_PER_SEC, 6, 12);
+            nitroSystem.award(airNitro, 'airtime', le.airTime > 1.0 ? 'CLIFF JUMP' : 'AIRTIME');
+          }
+          if (le.didBarrelRoll && le.isClean) {
+            nitroSystem.award(BARREL_ROLL_NITRO_REWARD, 'barrel_roll', '360° BARREL ROLL');
+          }
         }
       }
 
@@ -589,31 +654,38 @@ function animate() {
         if (inputController.isGamepadConnected) inputController.rumble(75, 0.35, 0.30);
       }
 
-      // Solid Hazard Collisions -> Heavy Slowdown / Wreck + Reset Combo!
+      // Solid Hazard Collisions -> Steep frontal hit triggers WRECK; glancing scrape sparks!
       if (worldEvents.solidHit) {
         const sh = worldEvents.solidHit;
         playerCar.position.addScaledVector(sh.normal, sh.overlap + 0.25);
         vfxSystem.spawnCrashEffect(sh.position, sh.normal, playerCar.velocity, 0.95, false);
         audioSynth.playCrashImpact(1.0);
-        playerCar.triggerWreckPenalty();
-        crashFlash = 0.85;
-        hitStopTimer = 0.085;
+        const wrecked = respawnController.reportHardImpact('player', playerCar.speed, sh.normal, true);
+        if (!wrecked) {
+          playerCar.velocity.multiplyScalar(0.55);
+          crashFlash = 0.6;
+        }
       }
 
-      // Civilian Traffic: Near-Miss Nitro (+4) & Traffic Wrecks!
+      // Civilian Traffic: Near-Miss Nitro (+4) & Hard Traffic Wrecks (skipped during GHOST_RECOVERY!)
       const trafficEvents = trafficManager.update(dt, elapsed, playerCar);
       if (trafficEvents.nearMiss) {
         audioSynth.playDopplerPassBy(trafficEvents.nearMiss.relSpeed);
         nitroSystem.award(NITRO_NEAR_MISS, 'near_miss', 'NEAR MISS');
       }
-      if (trafficEvents.trafficCrash) {
+      if (trafficEvents.trafficCrash && respawnController.canCollideWith('player', CollisionLayer.TRAFFIC)) {
         const tc = trafficEvents.trafficCrash;
         vfxSystem.spawnCrashEffect(tc.position, tc.normal, playerCar.velocity, 1.0, false);
         audioSynth.playCrashImpact(1.0);
-        playerCar.triggerWreckPenalty();
-        crashFlash = 0.90;
-        hitStopTimer = 0.09;
+        const wrecked = respawnController.reportHardImpact('player', playerCar.speed, tc.normal, true);
+        if (!wrecked) {
+          playerCar.triggerWreckPenalty();
+          crashFlash = 0.85;
+        }
       }
+
+      // Update RespawnController State Machine (Wrecked, Stuck, Wrong-Way, Cliff Fall, Ghost Phase)
+      respawnController.update(dt, elapsed, canDrive, input, getAllDynamicObstacles());
 
       // AI Rivals & Knockdowns
       if (gameMode === 'race') {

@@ -43,6 +43,8 @@ export class GameHUD {
     this.nosHint = document.getElementById('hud-nos-hint');
     this.comboBadge = document.getElementById('hud-combo-badge');
     this.popupsEl = document.getElementById('action-popups');
+    this.wrongWayEl = document.getElementById('wrong-way-banner');
+    this.wreckBannerEl = document.getElementById('wreck-banner');
 
     // Drift HUD
     this.driftBanner = document.getElementById('drift-banner');
@@ -157,6 +159,16 @@ export class GameHUD {
     ctx.strokeStyle = '#00f0ff';
     ctx.lineWidth = 2.2;
     ctx.stroke();
+  }
+
+  setWrongWayWarning(active) {
+    if (this.wrongWayEl) this.wrongWayEl.classList.toggle('hidden', !active);
+  }
+
+  setWreckBanner(active, text = 'WRECKED') {
+    if (!this.wreckBannerEl) return;
+    this.wreckBannerEl.textContent = text;
+    this.wreckBannerEl.classList.toggle('hidden', !active);
   }
 
   spawnActionPopup(text, kind = 'nitro') {

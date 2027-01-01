@@ -448,6 +448,49 @@ html, body {
   color: var(--magenta);
 }
 
+.wrong-way-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 22px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.16em;
+  color: #ffffff;
+  padding: 8px 24px;
+  border-radius: 10px;
+  background: rgba(255, 20, 48, 0.38);
+  border: 2px solid #ff2244;
+  box-shadow: 0 0 28px rgba(255, 24, 56, 0.75);
+  text-shadow: 0 0 14px #ff2244;
+  animation: wrongWayFlash 0.55s ease-in-out infinite;
+}
+
+.uturn-arrow {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.wreck-banner {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 28px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.22em;
+  color: #ffdd88;
+  padding: 8px 28px;
+  border-radius: 10px;
+  background: rgba(220, 40, 20, 0.42);
+  border: 2px solid #ff6a22;
+  box-shadow: 0 0 32px rgba(255, 80, 20, 0.8);
+}
+
+@keyframes wrongWayFlash {
+  0%, 100% { opacity: 1; transform: scale(1.0); }
+  50% { opacity: 0.42; transform: scale(0.96); }
+}
+
 .action-popups {
   display: flex;
   flex-direction: column;

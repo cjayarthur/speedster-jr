@@ -676,6 +676,22 @@ export class RacingAudioSynth {
     }
   }
 
+  playWrongWayBeep() {
+    if (!this.initialized || !this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(680, now);
+    osc.frequency.setValueAtTime(520, now + 0.08);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    osc.connect(g);
+    g.connect(this.dryBus);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
   playCountdownBeep(isGo = false) {
     if (!this.initialized || !this.ctx || !this.enabled) return;
     const osc = this.ctx.createOscillator();
