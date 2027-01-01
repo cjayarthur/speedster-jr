@@ -1,39 +1,45 @@
 import * as THREE from 'three';
 import {
+  BASE_FOV,
+  MAX_SPEED_FOV,
+  NOS_FOV_BOOST,
+  PERFECT_NOS_FOV_BOOST,
+  CAM_LAG_ACCEL,
+  CAM_BRAKE_PUSH,
+  CAM_DRIFT_SWING,
+  CAM_ACTION_ROLL,
+  SPEED_SHAKE_AMP,
+  TUNNEL_EXIT_BLOOM_INTENSITY,
+  NITRO_PROP_SMALL,
+  NITRO_PROP_MEDIUM,
+  NITRO_NEAR_MISS,
+  KNOCKDOWN_NITRO_REWARD,
+  CLIFF_AIRTIME_NITRO_PER_SEC,
+  BARREL_ROLL_NITRO_REWARD
+} from './config.js';
+import {
   createWetAsphaltPBR,
   createCarbonFiberPBR,
   createBuildingFacadePBR,
   createBarrierPBR
 } from './pbrTextures.js';
-import { StreetTrack } from './track.js';
-import { buildInstancedCity } from './cityWorld.js';
+import { MAP_DEFINITIONS, RaceTrack, saveBestTimeForMap } from './maps.js';
+import { TrackWorldBuilder } from './trackWorld.js';
 import { PlanarReflectionRoad } from './planarReflectionRoad.js';
 import { VolumetricLightsManager } from './volumetricLights.js';
 import { PostProcessingPipeline } from './postProcessing.js';
 import { InputController } from './inputController.js';
 import { createSupercarMesh } from './carBuilder.js';
-import { PlayerCar, AIRacer } from './carPhysics.js';
+import { PlayerCar } from './carPhysics.js';
+import { NitroSystem } from './nitroSystem.js';
+import { createAIRivals, TrafficManager } from './aiAndTraffic.js';
 import { RacingAudioSynth } from './audioSynth.js';
 import { GameHUD } from './hud.js';
 import { RacingVFXSystem } from './vfxSystem.js';
 import { createNightCityEnvironment } from './environmentIBL.js';
-import { NitroPickupManager } from './nitroPickups.js';
 
 // ============================================================================
-// TUNABLE NFS "SENSE OF SPEED" CAMERA RIG CONSTANTS
-// ============================================================================
-const BASE_FOV = 60;
-const MAX_SPEED_FOV = 84;
-const ACCEL_FOV_PUNCH = 6.5;
-const NOS_FOV_BOOST = 13;
-const CAM_LAG_ACCEL = 2.25;
-const CAM_BRAKE_PUSH = 1.05;
-const CAM_DRIFT_SWING = 5.0;
-const CAM_ACTION_ROLL = 0.135;
-const SPEED_SHAKE_AMP = 0.11;
-
-// ============================================================================
-// 1. RENDERER, SCENE & NIGHT ATMOSPHERE
+// 1. AUTOMATIC PHONE DETECTION, RENDERER, SCENE & NIGHT ATMOSPHERE
 // ============================================================================
 function detectPhoneDevice() {
   return (
@@ -45,10 +51,7 @@ function detectPhoneDevice() {
 
 function getViewportSize() {
   if (window.visualViewport) {
-    return {
-      width: Math.round(window.visualViewport.width),
-      height: Math.round(window.visualViewport.height)
-    };
+    return { width: Math.round(window.visualViewport.width), height: Math.round(window.visualViewport.height) };
   }
   return { width: window.innerWidth, height: window.innerHeight };
 }
@@ -60,9 +63,7 @@ function syncPhoneLayoutClasses() {
   document.body.classList.toggle('is-portrait', height >= width);
   document.body.classList.toggle('is-landscape', width > height);
   const touchEl = document.getElementById('touch-controls');
-  if (touchEl) {
-    touchEl.classList.toggle('hidden', !phone);
-  }
+  if (touchEl) touchEl.classList.toggle('hidden', !phone);
   return { phone, width, height };
 }
 
@@ -70,32 +71,26 @@ const initialLayout = syncPhoneLayoutClasses();
 const isMobileDevice = initialLayout.phone;
 
 const canvas = document.getElementById('game-canvas');
-const renderer = new THREE.WebGLRenderer({
-  canvas,
-  antialias: false, // Post-processing composer handles AA/bloom smoothly
-  powerPreference: 'high-performance'
-});
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.setSize(initialLayout.width, initialLayout.height);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileDevice ? 1.25 : 1.75));
-// Tone mapping is handled inside our custom ColorGradingPass (ACES Filmic)
 renderer.toneMapping = THREE.NoToneMapping;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x05080f);
-scene.fog = new THREE.FogExp2(0x080d16, 0.0032);
-// Photorealistic HDR Night-Street IBL for clearcoat car paint, glass & chrome reflections!
+scene.fog = new THREE.FogExp2(0x080d16, 0.0028);
 scene.environment = createNightCityEnvironment(renderer);
 
-const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.25, 1100);
+const camera = new THREE.PerspectiveCamera(BASE_FOV, initialLayout.width / Math.max(1, initialLayout.height), 0.25, 1100);
 
-// Overcast Ventura Bay Midnight Sky Dome (deep indigo zenith -> misty steel-teal horizon)
+// Dynamic Sky Dome Shader (re-tinted per map!)
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide,
   depthWrite: false,
   uniforms: {
     uTopColor: { value: new THREE.Color(0x03060c) },
-    uMidColor: { value: new THREE.Color(0x0a1220) },
-    uHorizonColor: { value: new THREE.Color(0x162230) }
+    uMidColor: { value: new THREE.Color(0x0a1322) },
+    uHorizonColor: { value: new THREE.Color(0x172436) }
   },
   vertexShader: `
     varying vec3 vWorldPos;
@@ -120,18 +115,15 @@ const skyMat = new THREE.ShaderMaterial({
 });
 scene.add(new THREE.Mesh(new THREE.SphereGeometry(850, 24, 16), skyMat));
 
-// Grounded Ventura Bay Night Lighting (cool overcast sky + subtle warm city bounce)
-scene.add(new THREE.HemisphereLight(0x526d8a, 0x141820, 0.72));
+const hemiLight = new THREE.HemisphereLight(0x526d8a, 0x141820, 0.72);
 const moonLight = new THREE.DirectionalLight(0xa8c6e8, 1.05);
 moonLight.position.set(120, 220, -140);
-scene.add(moonLight);
-
 const cityBounce = new THREE.DirectionalLight(0xffb468, 0.45);
 cityBounce.position.set(-140, 80, 160);
-scene.add(cityBounce);
+scene.add(hemiLight, moonLight, cityBounce);
 
 // ============================================================================
-// 2. PROCEDURAL PBR TEXTURES, TRACK, PLANAR REFLECTIONS & INSTANCED CITY
+// 2. PROCEDURAL PBR TEXTURES, VFX, AUDIO & DYNAMIC 5-MAP WORLD LOADER
 // ============================================================================
 const pbrTextures = {
   asphalt: createWetAsphaltPBR(1, 95),
@@ -140,85 +132,97 @@ const pbrTextures = {
   barrier: createBarrierPBR()
 };
 
-const track = new StreetTrack();
-
-// Real-time Planar Reflection Wet Asphalt Road (256² on mobile for 60 FPS, 512² on desktop)
-const reflSize = isMobileDevice ? 256 : 512;
-const reflectionRoad = new PlanarReflectionRoad(track, pbrTextures.asphalt, reflSize, reflSize);
-scene.add(reflectionRoad.mesh);
-scene.add(track.createNeonCurbMeshes());
-scene.add(track.createStartGantry());
-
-// Procedurally Instanced City (Skyscrapers, Neon Crowns, Streetlamps, Barriers, Pylons)
-const city = buildInstancedCity(scene, track, pbrTextures);
-
-// Volumetric Lights (Instanced Streetlamp Cones, Skyline Searchlights, Car Headlight Beams)
-const volumetricLights = new VolumetricLightsManager(scene, city.lampPositions);
-
-// Crash Sparks, Debris, Drift Tire Smoke & Persistent Wet Skidmarks
 const vfxSystem = new RacingVFXSystem(scene);
-
-// 200 MPH Nitro Overdrive Pickups along the straightaway
-const nitroPickups = new NitroPickupManager(scene, track);
-let pickupBoostTimer = 0;
-const nitroPopupEl = document.getElementById('nitro-pickup-banner');
-
-// Post-Processing: Emissive Bloom + Color Grading
 const postProcessing = new PostProcessingPipeline(renderer, scene, camera);
+const nitroSystem = new NitroSystem();
+const inputController = new InputController();
+const audioSynth = new RacingAudioSynth();
 
-// ============================================================================
-// 3. PLAYER DODGE CHALLENGER SRT HELLCAT WIDEBODY & AI RIVALS
-// ============================================================================
+let track = new RaceTrack(MAP_DEFINITIONS[0]);
+const reflSize = isMobileDevice ? 256 : 512;
+let reflectionRoad = new PlanarReflectionRoad(track, pbrTextures.asphalt, reflSize, reflSize);
+scene.add(reflectionRoad.mesh);
+
+let trackWorld = new TrackWorldBuilder(scene, track, pbrTextures);
+let volumetricLights = new VolumetricLightsManager(scene, trackWorld.lampPositions);
+
+// Player Dodge Challenger SRT Hellcat Widebody
 const playerVisual = createSupercarMesh({
-  bodyColor: 0x7a8594,       // Iconic Hellcat Destroyer Grey (gleams under streetlights!)
+  bodyColor: 0x7a8594,       // Iconic Hellcat Destroyer Grey
   underglowColor: 0xd91828,  // Red 6-Piston Brembo Calipers
   carbonPBR: pbrTextures.carbon,
   volumetricManager: volumetricLights,
   isPlayer: true
 });
 scene.add(playerVisual.root);
-const playerCar = new PlayerCar(playerVisual, track);
+const playerCar = new PlayerCar(playerVisual, track, nitroSystem);
 
-const aiConfigs = [
-  { name: 'VEX', bodyColor: 0xb8141c, underglowColor: 0xffb800, startT: 0.036, laneOffset: 5.5, baseSpeed: 74.0 },
-  { name: 'SOLARIS', bodyColor: 0xb8c2cc, underglowColor: 0xd91828, startT: 0.036, laneOffset: -5.5, baseSpeed: 70.0 },
-  { name: 'PHANTOM', bodyColor: 0x1c3a6e, underglowColor: 0x52a8ff, startT: 0.036, laneOffset: 0.0, baseSpeed: 78.0 }
-];
+// 6 Competitive AI Rivals + Moving Civilian Traffic
+const aiRacers = createAIRivals(scene, track, pbrTextures.carbon, volumetricLights);
+const trafficManager = new TrafficManager(scene, track);
 
-const aiRacers = aiConfigs.map((cfg) => {
-  const visual = createSupercarMesh({
-    bodyColor: cfg.bodyColor,
-    underglowColor: cfg.underglowColor,
-    carbonPBR: pbrTextures.carbon,
-    volumetricManager: volumetricLights,
-    isPlayer: false
-  });
-  scene.add(visual.root);
-  return new AIRacer(visual, track, cfg);
-});
+let hud = null;
 
-// ============================================================================
-// 4. INPUT (BLUETOOTH CONTROLLER + KEYBOARD), AUDIO & HUD
-// ============================================================================
-const inputController = new InputController();
-const audioSynth = new RacingAudioSynth();
-const hud = new GameHUD(track, {
+function applyMapTheme(mapDef) {
+  const th = mapDef.theme;
+  skyMat.uniforms.uTopColor.value.setHex(th.skyTop);
+  skyMat.uniforms.uMidColor.value.setHex(th.skyMid);
+  skyMat.uniforms.uHorizonColor.value.setHex(th.skyHorizon);
+  scene.background.setHex(th.fogColor);
+  scene.fog.color.setHex(th.fogColor);
+  scene.fog.density = th.fogDensity;
+}
+
+function loadMap(mapId) {
+  const mapDef = MAP_DEFINITIONS.find((m) => m.id === mapId) || MAP_DEFINITIONS[0];
+  track = new RaceTrack(mapDef);
+  applyMapTheme(mapDef);
+
+  // Swap Planar Reflection Road
+  scene.remove(reflectionRoad.mesh);
+  reflectionRoad.dispose();
+  reflectionRoad = new PlanarReflectionRoad(track, pbrTextures.asphalt, reflSize, reflSize);
+  scene.add(reflectionRoad.mesh);
+
+  // Swap Track World (Scenery, Tunnels, Ramps, Destructibles, Solid Hazards)
+  trackWorld.dispose();
+  trackWorld = new TrackWorldBuilder(scene, track, pbrTextures);
+
+  // Update Player, AI Rivals & Traffic to the new map
+  playerCar.setTrack(track);
+  vfxSystem.resetTrails();
+  for (const ai of aiRacers) ai.setTrack(track);
+  trafficManager.setTrack(track);
+
+  if (hud) {
+    hud.setActiveTrack(track, {
+      reflectionRoad,
+      volumetricLights,
+      totalInstances: trackWorld.totalInstances
+    });
+  }
+}
+
+applyMapTheme(MAP_DEFINITIONS[0]);
+
+hud = new GameHUD(track, {
   postProcessing,
   reflectionRoad,
   volumetricLights,
   playerCar,
-  totalInstances: city.totalInstances
+  totalInstances: trackWorld.totalInstances,
+  onSelectMap: (mapId) => loadMap(mapId)
 });
 
 // ============================================================================
-// 5. GAME STATE, CAMERA RIG & RACE LOOP
+// 3. GAME STATE, CAMERA RIG & COLLISIONS / KNOCKDOWNS
 // ============================================================================
 let gameState = 'menu'; // 'menu' | 'countdown' | 'playing' | 'finished'
 let gameMode = 'race';  // 'race' | 'freeroam'
 let raceTime = 0;
 let countdownTimer = 0;
 let lastCountdownNum = 4;
-let cameraMode = 0; // 0 = NFS 2015 Action Cam, 1 = Classic Chase, 2 = Hood, 3 = Bumper
+let cameraMode = 0;     // 0 = Action Cam, 1 = Classic Chase, 2 = Hood, 3 = Bumper
 
 const camPosSmooth = new THREE.Vector3(0, 6, 14);
 const camLookSmooth = new THREE.Vector3(0, 1, 0);
@@ -228,6 +232,9 @@ let hitStopTimer = 0;
 let driftCamSwing = 0;
 let accelCamLag = 0;
 let actionCamRoll = 0;
+let tunnelFactor = 0;
+let wasInTunnel = false;
+let tunnelExitGlare = 0;
 
 function startSession(mode) {
   audioSynth.init();
@@ -235,25 +242,24 @@ function startSession(mode) {
   gameMode = mode;
   raceTime = 0;
 
+  // Strictly earned grind Nitro (starts at 0 — smash props, drift, near-miss, ramps & knockdowns!)
+  nitroSystem.reset(0);
+  trackWorld.resetProps();
+
   playerCar.lap = 1;
-  playerCar.totalProgress = 0.033;
-  playerCar.lastTrackT = 0.033;
-  playerCar.trackT = 0.033;
+  playerCar.maxLaps = track.laps;
+  playerCar.totalProgress = 0.03;
   playerCar.lapStartTime = 0;
   playerCar.bestLapTime = Infinity;
   playerCar.totalDriftScore = 0;
   playerCar.topSpeedMph = 0;
-  playerCar.nitro = 100;
   playerCar.finished = false;
-  playerCar.resetToTrack(0.033, -2.5);
+  playerCar.resetToTrack(0.03, -2.5);
   vfxSystem.resetTrails();
-  nitroPickups.resetAll();
-  pickupBoostTimer = 0;
 
-  // Snap camera behind car immediately
   const fwd = new THREE.Vector3(Math.sin(playerCar.heading), 0, Math.cos(playerCar.heading));
-  camPosSmooth.copy(playerCar.position).addScaledVector(fwd, -8.5).add(new THREE.Vector3(0, 3.4, 0));
-  camLookSmooth.copy(playerCar.position).addScaledVector(fwd, 10);
+  camPosSmooth.copy(playerCar.position).addScaledVector(fwd, -7.5).add(new THREE.Vector3(0, 3.0, 0));
+  camLookSmooth.copy(playerCar.position).addScaledVector(fwd, 12);
 
   for (const ai of aiRacers) {
     ai.reset();
@@ -272,10 +278,8 @@ function startSession(mode) {
   }
 }
 
-// Unlock Web Audio cleanly on first mobile tap (required by iOS Safari)
 window.addEventListener('touchstart', () => audioSynth.init(), { once: true, passive: true });
 
-// Button bindings
 document.getElementById('btn-start-race').addEventListener('click', () => startSession('race'));
 document.getElementById('btn-start-freeroam').addEventListener('click', () => startSession('freeroam'));
 document.getElementById('btn-race-again').addEventListener('click', () => startSession('race'));
@@ -313,35 +317,53 @@ function computePlayerPosition() {
   return pos;
 }
 
+/**
+ * Resolves AI Rival collisions & Asphalt-style KNOCKDOWNS!
+ * Slamming a rival hard or ramming them while burning manual Nitro wrecks them for +11 Nitro!
+ */
 function resolveCarCollisions() {
   if (gameMode !== 'race') return;
-  const minDist = 2.65;
+  const minDist = 2.75;
+
   for (const ai of aiRacers) {
+    if (ai.wreckedTimer > 0) continue;
     const dx = playerCar.position.x - ai.position.x;
     const dz = playerCar.position.z - ai.position.z;
+    const dy = Math.abs(playerCar.position.y - ai.position.y);
     const dSq = dx * dx + dz * dz;
-    if (dSq > 0.001 && dSq < minDist * minDist) {
+
+    if (dy < 2.2 && dSq > 0.001 && dSq < minDist * minDist) {
       const dist = Math.sqrt(dSq);
       const nx = dx / dist;
       const nz = dz / dist;
       const overlap = (minDist - dist) * 0.55;
       playerCar.position.x += nx * overlap;
       playerCar.position.z += nz * overlap;
-      playerCar.velocity.x += nx * 8.5;
-      playerCar.velocity.z += nz * 8.5;
 
-      const intensity = THREE.MathUtils.clamp(playerCar.speed / 45.0, 0.35, 1.0);
-      playerCar.justCollided = Math.max(playerCar.justCollided, intensity);
-      playerCar.crashEvents.push({
-        position: new THREE.Vector3(
-          (playerCar.position.x + ai.position.x) * 0.5,
-          0.6,
-          (playerCar.position.z + ai.position.z) * 0.5
-        ),
-        normal: new THREE.Vector3(nx, 0, nz),
-        intensity,
-        isScrape: false
-      });
+      const relSpeed = Math.hypot(playerCar.velocity.x - ai.velocity.x, playerCar.velocity.z - ai.velocity.z);
+      const isKnockdownHit = playerCar.isBoosting || relSpeed > 14.5 || playerCar.speedMph > 135;
+      const contactPos = new THREE.Vector3(
+        (playerCar.position.x + ai.position.x) * 0.5,
+        playerCar.position.y + 0.7,
+        (playerCar.position.z + ai.position.z) * 0.5
+      );
+
+      if (isKnockdownHit && ai.triggerKnockdown(Math.sign(nx) || 1)) {
+        // ASPHALT-STYLE KNOCKDOWN!
+        vfxSystem.spawnCrashEffect(contactPos, new THREE.Vector3(nx, 0.3, nz), playerCar.velocity, 1.0, false);
+        audioSynth.playKnockdown();
+        hitStopTimer = 0.075;
+        crashFlash = Math.max(crashFlash, 0.65);
+        camImpactOffset.addScaledVector(new THREE.Vector3(nx, 0, nz), 0.9);
+        nitroSystem.award(KNOCKDOWN_NITRO_REWARD, 'knockdown', 'KNOCKDOWN!');
+        if (inputController.isGamepadConnected) inputController.rumble(200, 0.75, 0.95);
+      } else {
+        playerCar.velocity.x += nx * 7.5;
+        playerCar.velocity.z += nz * 7.5;
+        const intensity = THREE.MathUtils.clamp(playerCar.speed / 48.0, 0.32, 0.9);
+        playerCar.justCollided = Math.max(playerCar.justCollided, intensity);
+        playerCar.crashEvents.push({ position: contactPos, normal: new THREE.Vector3(nx, 0, nz), intensity, isScrape: false });
+      }
     }
   }
 }
@@ -353,10 +375,10 @@ function updateCamera(dt, elapsed) {
     const r = 8.4;
     camera.position.set(
       playerCar.position.x + Math.sin(angle) * r,
-      2.65 + Math.sin(elapsed * 0.6) * 0.3,
+      playerCar.position.y + 2.65 + Math.sin(elapsed * 0.6) * 0.3,
       playerCar.position.z + Math.cos(angle) * r
     );
-    camera.lookAt(playerCar.position.x, 0.9, playerCar.position.z);
+    camera.lookAt(playerCar.position.x, playerCar.position.y + 0.9, playerCar.position.z);
     camera.fov = THREE.MathUtils.lerp(camera.fov, 54, Math.min(1, dt * 4));
     camera.updateProjectionMatrix();
     return;
@@ -367,48 +389,47 @@ function updateCamera(dt, elapsed) {
   const rightX = Math.cos(playerCar.heading);
   const rightZ = -Math.sin(playerCar.heading);
 
-  // Decay directional crash camera recoil
   camImpactOffset.multiplyScalar(Math.exp(-10.0 * dt));
 
-  // Dynamic FOV Scaling: auto-widens on portrait phones so the Hellcat & both lanes stay cleanly framed!
   const portraitBonus = camera.aspect < 1.0 ? 15 : 0;
-  const speedRatio = THREE.MathUtils.clamp(playerCar.speedMph / 215, 0, 1);
+  const speedRatio = THREE.MathUtils.clamp(playerCar.speedMph / 210, 0, 1);
+  const nosBoostFov = playerCar.isPerfectBoosting ? PERFECT_NOS_FOV_BOOST : (playerCar.isBoosting ? NOS_FOV_BOOST : 0);
   const targetFov =
     BASE_FOV +
     portraitBonus +
     speedRatio * (MAX_SPEED_FOV - BASE_FOV) +
-    playerCar.accelIntensity * ACCEL_FOV_PUNCH +
-    (playerCar.isBoosting ? NOS_FOV_BOOST : 0) -
+    playerCar.accelIntensity * 4.5 +
+    nosBoostFov -
     crashFlash * 5;
-  camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 7.2));
+  camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 7.0));
   camera.updateProjectionMatrix();
 
   if (cameraMode === 0 || cameraMode === 1) {
     const isActionCam = (cameraMode === 0);
 
-    // 1. Reactive Chase Camera Inertia (elastic stretch-back on hard acceleration & NOS!)
-    const accelDelta = (playerCar.speed - playerCar.prevSpeed) * (isActionCam ? CAM_LAG_ACCEL : 1.1);
+    const accelDelta = (playerCar.speed - playerCar.prevSpeed) * (isActionCam ? CAM_LAG_ACCEL : 1.0);
     const targetLag =
-      (playerCar.isBoosting ? (isActionCam ? 1.85 : 1.25) : 0) +
-      playerCar.accelIntensity * (isActionCam ? 0.95 : 0.55) +
-      THREE.MathUtils.clamp(accelDelta, -CAM_BRAKE_PUSH, 1.45);
-    accelCamLag = THREE.MathUtils.lerp(accelCamLag, targetLag, Math.min(1, dt * 5.6));
+      (playerCar.isBoosting ? (isActionCam ? 1.65 : 1.15) : 0) +
+      playerCar.accelIntensity * (isActionCam ? 0.75 : 0.45) +
+      THREE.MathUtils.clamp(accelDelta, -CAM_BRAKE_PUSH, 1.35);
+    accelCamLag = THREE.MathUtils.lerp(accelCamLag, targetLag, Math.min(1, dt * 5.4));
 
-    // 2. Horizontal Yaw/Lean into corners to highlight drift angles
-    const swingFactor = isActionCam ? CAM_DRIFT_SWING : 3.5;
+    const swingFactor = isActionCam ? CAM_DRIFT_SWING : 3.4;
     const targetSwing = playerCar.isDrifting
       ? THREE.MathUtils.clamp(playerCar.driftAngle * swingFactor, -3.1, 3.1)
       : THREE.MathUtils.clamp(-playerCar.angularVelocity * (isActionCam ? 0.55 : 0.25), -1.1, 1.1);
     driftCamSwing = THREE.MathUtils.lerp(driftCamSwing, targetSwing, Math.min(1, dt * 4.8));
 
-    // 3. Action Camera Dutch Roll / Horizon Tilt
     const targetRoll = isActionCam
       ? THREE.MathUtils.clamp(-playerCar.angularVelocity * 0.068 - (playerCar.isDrifting ? playerCar.driftAngle * 0.14 : 0), -CAM_ACTION_ROLL, CAM_ACTION_ROLL)
       : 0;
     actionCamRoll = THREE.MathUtils.lerp(actionCamRoll, targetRoll, Math.min(1, dt * 5.5));
 
-    const dist = (isActionCam ? 5.85 : 7.45) + accelCamLag;
-    const height = (isActionCam ? 2.02 : 2.75) + (playerCar.isDrifting ? 0.22 : 0);
+    // Slight downward pitch tilt during high cliff/ramp jumps so the landing road stays visible!
+    const airLookDrop = playerCar.isAirborne ? Math.min(3.4, playerCar.airTime * 3.8) : 0;
+
+    const dist = (isActionCam ? 5.9 : 7.45) + accelCamLag;
+    const height = playerCar.position.y + (isActionCam ? 2.08 : 2.75) + (playerCar.isDrifting ? 0.22 : 0) + (playerCar.isAirborne ? 0.9 : 0);
 
     const desiredPos = new THREE.Vector3(
       playerCar.position.x - fwdX * dist + rightX * driftCamSwing,
@@ -417,25 +438,24 @@ function updateCamera(dt, elapsed) {
     );
     const desiredLook = new THREE.Vector3(
       playerCar.position.x + fwdX * 14 - rightX * (driftCamSwing * 0.52),
-      isActionCam ? 0.98 : 1.15,
+      playerCar.position.y + (isActionCam ? 0.98 : 1.15) - airLookDrop,
       playerCar.position.z + fwdZ * 14 - rightZ * (driftCamSwing * 0.52)
     );
 
     camPosSmooth.lerp(desiredPos, Math.min(1, dt * (isActionCam ? 8.8 : 10.5)));
     camLookSmooth.lerp(desiredLook, Math.min(1, dt * 13));
 
-    // Speed-scaled micro-shake + hard acceleration torque rumble + high-RPM & curb bump jitter
-    const rpmJitter = playerCar.rpm > 5600 ? 0.022 : 0;
-    const accelJitter = playerCar.accelIntensity * 0.042 + playerCar.wheelspin * 0.035;
-    const curbJitter = playerCar.currentSurface === 'curb' && playerCar.speed > 10 ? 0.045 : 0;
+    const rpmJitter = playerCar.rpm > 5600 ? 0.020 : 0;
+    const accelJitter = playerCar.accelIntensity * 0.036 + playerCar.wheelspin * 0.030;
+    const roughJitter = (!playerCar.isAirborne && (playerCar.currentSurface === 'curb' || playerCar.currentSurface === 'dirt') && playerCar.speed > 10) ? 0.045 : 0;
     const shakeAmp =
       (playerCar.isBoosting ? SPEED_SHAKE_AMP : 0) +
       (crashFlash * 0.30) +
       (playerCar.isScraping ? 0.07 : 0) +
       accelJitter +
       rpmJitter +
-      curbJitter +
-      Math.max(0, (playerCar.speedMph - 105) / 850);
+      roughJitter +
+      Math.max(0, (playerCar.speedMph - 108) / 880);
 
     camera.position.copy(camPosSmooth).add(camImpactOffset);
     if (shakeAmp > 0.001) {
@@ -443,38 +463,21 @@ function updateCamera(dt, elapsed) {
       camera.position.y += (Math.random() - 0.5) * shakeAmp;
     }
 
-    // Apply horizon Dutch Roll tilt cleanly via camera.up vector
     camera.up.set(Math.sin(actionCamRoll), Math.cos(actionCamRoll), 0);
     camera.lookAt(camLookSmooth);
   } else if (cameraMode === 2) {
     camera.up.set(0, 1, 0);
-    camera.position.set(
-      playerCar.position.x + fwdX * 0.45,
-      1.32,
-      playerCar.position.z + fwdZ * 0.45
-    );
-    camera.lookAt(
-      playerCar.position.x + fwdX * 26,
-      1.05,
-      playerCar.position.z + fwdZ * 26
-    );
+    camera.position.set(playerCar.position.x + fwdX * 0.45, playerCar.position.y + 1.32, playerCar.position.z + fwdZ * 0.45);
+    camera.lookAt(playerCar.position.x + fwdX * 26, playerCar.position.y + 1.05, playerCar.position.z + fwdZ * 26);
   } else {
     camera.up.set(0, 1, 0);
-    camera.position.set(
-      playerCar.position.x + fwdX * 2.25,
-      0.72,
-      playerCar.position.z + fwdZ * 2.25
-    );
-    camera.lookAt(
-      playerCar.position.x + fwdX * 30,
-      0.65,
-      playerCar.position.z + fwdZ * 30
-    );
+    camera.position.set(playerCar.position.x + fwdX * 2.25, playerCar.position.y + 0.72, playerCar.position.z + fwdZ * 2.25);
+    camera.lookAt(playerCar.position.x + fwdX * 30, playerCar.position.y + 0.65, playerCar.position.z + fwdZ * 30);
   }
 }
 
 // ============================================================================
-// 6. MAIN ANIMATION LOOP
+// 4. MAIN ANIMATION LOOP
 // ============================================================================
 const clock = new THREE.Clock();
 let frameCount = 0;
@@ -488,12 +491,9 @@ function animate() {
   const rawDt = Math.min(0.05, clock.getDelta());
   const elapsed = clock.getElapsedTime();
 
-  // NFS Kinetic Crash Hit-Stop / Micro Slow-Mo recovery
   if (hitStopTimer > 0) hitStopTimer = Math.max(0, hitStopTimer - rawDt);
-  const timeScale = hitStopTimer > 0 ? 0.36 : 1.0;
-  const dt = rawDt * timeScale;
+  const dt = rawDt * (hitStopTimer > 0 ? 0.36 : 1.0);
 
-  // FPS counter
   frameCount++;
   fpsAccum += rawDt;
   if (fpsAccum >= 0.5) {
@@ -502,11 +502,9 @@ function animate() {
     fpsAccum = 0;
   }
 
-  // Poll Bluetooth Controller + Keyboard
   const input = inputController.update();
   hud.updateControllerStatus(inputController);
 
-  // Quick triggers
   if (input.cameraJustPressed) cameraMode = (cameraMode + 1) % 4;
   if (input.gfxJustPressed) hud.toggleGfxPanel();
   if (input.muteJustPressed) {
@@ -522,9 +520,8 @@ function animate() {
     startSession('race');
   }
 
-  // Countdown Logic
   if (gameState === 'countdown') {
-    countdownTimer -= dt;
+    countdownTimer -= rawDt;
     const sec = Math.ceil(countdownTimer);
     if (sec > 0 && sec !== lastCountdownNum) {
       lastCountdownNum = sec;
@@ -539,108 +536,147 @@ function animate() {
     }
   }
 
-  // Physics & AI Update
   const canDrive = gameState === 'playing';
-  if (canDrive) {
-    raceTime += dt;
-  }
+  if (canDrive) raceTime += dt;
 
   if (gameState === 'playing' || gameState === 'countdown') {
     playerCar.update(dt, input, canDrive, raceTime);
 
-    if (gameMode === 'race') {
-      for (const ai of aiRacers) {
-        ai.update(dt, canDrive, playerCar.totalProgress);
-      }
-      resolveCarCollisions();
+    // Track World: Tunnels, Stunt Ramps, Destructible Props & Solid Hazards
+    const worldEvents = trackWorld.update(dt, playerCar);
 
-      // Check 3-Lap Finish
-      if (canDrive && playerCar.lap > playerCar.maxLaps && !playerCar.finished) {
-        playerCar.finished = true;
-        gameState = 'finished';
-        hud.showFinish({
-          place: computePlayerPosition(),
-          totalTime: raceTime,
-          bestLap: playerCar.bestLapTime,
-          driftScore: playerCar.totalDriftScore,
-          topSpeed: playerCar.topSpeedMph
-        });
-      }
+    // Tunnel Lighting Darkening + Eye-Adaptation Glare on Exit + Tunnel Slap-Back Reverb!
+    tunnelFactor = THREE.MathUtils.lerp(tunnelFactor, worldEvents.inTunnel ? 1 : 0, Math.min(1, rawDt * 5.0));
+    hemiLight.intensity = THREE.MathUtils.lerp(0.72, 0.14, tunnelFactor);
+    moonLight.intensity = THREE.MathUtils.lerp(1.05, 0.10, tunnelFactor);
+    audioSynth.setTunnelFactor(tunnelFactor);
+
+    if (wasInTunnel && !worldEvents.inTunnel) {
+      tunnelExitGlare = TUNNEL_EXIT_BLOOM_INTENSITY * 0.55; // Eye-adaptation burst!
     }
+    wasInTunnel = worldEvents.inTunnel;
+    tunnelExitGlare = Math.max(0, tunnelExitGlare - rawDt * 1.45);
 
-    // Process Crash & Scrape Events -> Sparks, Debris, Hit-Stop, Camera Recoil, Flash & Audio
-    for (const ev of playerCar.crashEvents) {
-      vfxSystem.spawnCrashEffect(ev.position, ev.normal, playerCar.velocity, ev.intensity, ev.isScrape);
-      if (!ev.isScrape) {
-        audioSynth.playCrashImpact(ev.intensity);
-        crashFlash = Math.max(crashFlash, ev.intensity);
-        camImpactOffset.addScaledVector(ev.normal, ev.intensity * 1.15);
-        if (ev.intensity > 0.52) {
-          hitStopTimer = 0.095; // visceral NFS crash hit-stop punch!
+    if (canDrive) {
+      // Stunt Ramp Launch (Flat, Barrel-Roll, or Cliff Kicker)
+      if (worldEvents.rampLaunch) {
+        playerCar.triggerRampLaunch(worldEvents.rampLaunch);
+        audioSynth.playBackfirePop(0.8);
+      }
+
+      // Ramp / Cliff Landing Nitro Rewards & Suspension Bottom-Out SFX!
+      if (playerCar.landingEvent) {
+        const le = playerCar.landingEvent;
+        audioSynth.playLandingThud(le.impactStrength);
+        if (inputController.isGamepadConnected) inputController.rumble(140, 0.5, le.impactStrength);
+        if (le.isClean && le.airTime > 0.35) {
+          const airNitro = THREE.MathUtils.clamp(le.airTime * CLIFF_AIRTIME_NITRO_PER_SEC, 6, 12);
+          nitroSystem.award(airNitro, 'airtime', le.airTime > 1.0 ? 'CLIFF JUMP' : 'AIRTIME');
+        }
+        if (le.didBarrelRoll && le.isClean) {
+          nitroSystem.award(BARREL_ROLL_NITRO_REWARD, 'barrel_roll', '360° BARREL ROLL');
         }
       }
-    }
 
-    // Check 200 MPH Nitro Pickups along the straight highway!
-    if (canDrive) {
-      const picked = nitroPickups.update(dt, elapsed, playerCar);
-      if (picked) {
-        pickupBoostTimer = 1.15;
-        audioSynth.playNosIgnition();
-        audioSynth.playBackfirePop(1.0);
-        vfxSystem.spawnCrashEffect(picked.position, new THREE.Vector3(0, 1, 0), playerCar.velocity, 0.85, false);
-        if (inputController.isGamepadConnected) inputController.rumble(180, 0.65, 0.85);
-        if (nitroPopupEl) {
-          nitroPopupEl.classList.remove('hidden');
+      // Destructible Prop Smashes -> Debris, Crunch SFX, 3% Speed Scrub & Grind Nitro!
+      for (const prop of worldEvents.smashedProps) {
+        vfxSystem.spawnCrashEffect(prop.position, new THREE.Vector3(0, 1, 0), playerCar.velocity, 0.55, false);
+        audioSynth.playPropSmash(prop.propType);
+        playerCar.velocity.multiplyScalar(prop.sizeClass === 'small' ? 0.975 : 0.955);
+        camImpactOffset.y += 0.14;
+        const reward = prop.sizeClass === 'small' ? NITRO_PROP_SMALL : NITRO_PROP_MEDIUM;
+        nitroSystem.award(reward, `prop_${prop.propType}`, prop.propType.toUpperCase(), prop.clusterId);
+        if (inputController.isGamepadConnected) inputController.rumble(75, 0.35, 0.30);
+      }
+
+      // Solid Hazard Collisions -> Heavy Slowdown / Wreck + Reset Combo!
+      if (worldEvents.solidHit) {
+        const sh = worldEvents.solidHit;
+        playerCar.position.addScaledVector(sh.normal, sh.overlap + 0.25);
+        vfxSystem.spawnCrashEffect(sh.position, sh.normal, playerCar.velocity, 0.95, false);
+        audioSynth.playCrashImpact(1.0);
+        playerCar.triggerWreckPenalty();
+        crashFlash = 0.85;
+        hitStopTimer = 0.085;
+      }
+
+      // Civilian Traffic: Near-Miss Nitro (+4) & Traffic Wrecks!
+      const trafficEvents = trafficManager.update(dt, elapsed, playerCar);
+      if (trafficEvents.nearMiss) {
+        audioSynth.playDopplerPassBy(trafficEvents.nearMiss.relSpeed);
+        nitroSystem.award(NITRO_NEAR_MISS, 'near_miss', 'NEAR MISS');
+      }
+      if (trafficEvents.trafficCrash) {
+        const tc = trafficEvents.trafficCrash;
+        vfxSystem.spawnCrashEffect(tc.position, tc.normal, playerCar.velocity, 1.0, false);
+        audioSynth.playCrashImpact(1.0);
+        playerCar.triggerWreckPenalty();
+        crashFlash = 0.90;
+        hitStopTimer = 0.09;
+      }
+
+      // AI Rivals & Knockdowns
+      if (gameMode === 'race') {
+        for (const ai of aiRacers) ai.update(dt, canDrive, playerCar.totalProgress);
+        resolveCarCollisions();
+
+        if (playerCar.lap > playerCar.maxLaps && !playerCar.finished) {
+          playerCar.finished = true;
+          gameState = 'finished';
+          saveBestTimeForMap(track.id, raceTime);
+          hud.showFinish({
+            place: computePlayerPosition(),
+            totalTime: raceTime,
+            bestLap: playerCar.bestLapTime,
+            driftScore: playerCar.totalDriftScore,
+            topSpeed: playerCar.topSpeedMph
+          });
         }
       }
-    }
 
-    if (pickupBoostTimer > 0) {
-      pickupBoostTimer = Math.max(0, pickupBoostTimer - rawDt);
-      playerCar.isBoosting = true;
-      playerCar.accelIntensity = Math.max(playerCar.accelIntensity, 0.9);
-      if (pickupBoostTimer === 0 && nitroPopupEl) {
-        nitroPopupEl.classList.add('hidden');
+      // Process Wall Crash & Scrape Events
+      for (const ev of playerCar.crashEvents) {
+        vfxSystem.spawnCrashEffect(ev.position, ev.normal, playerCar.velocity, ev.intensity, ev.isScrape);
+        if (!ev.isScrape) {
+          audioSynth.playCrashImpact(ev.intensity);
+          crashFlash = Math.max(crashFlash, ev.intensity);
+          camImpactOffset.addScaledVector(ev.normal, ev.intensity * 1.15);
+          if (ev.intensity > 0.52) hitStopTimer = 0.085;
+        }
       }
-    }
 
-    // Emit Drift Tire Smoke, Wet Rain-Spray & Continuous Wet-Asphalt Skidmarks
-    if (canDrive) {
       vfxSystem.emitTireEffects(dt, playerCar);
-    }
 
-    // DualSense / Xbox Bluetooth Controller Haptic Feedback
-    if (inputController.isGamepadConnected && canDrive) {
-      if (playerCar.justCollided > 0.15) {
-        inputController.rumble(160, 0.5, Math.min(1, playerCar.justCollided));
-      } else if (playerCar.isScraping) {
-        inputController.rumble(60, 0.38, 0.18);
-      } else if (playerCar.isBoosting) {
-        inputController.rumble(65, 0.25, 0.35);
-      } else if (playerCar.isDrifting) {
-        inputController.rumble(65, 0.30, 0.14);
+      // Bluetooth Controller Haptic Feedback
+      if (inputController.isGamepadConnected) {
+        if (playerCar.justCollided > 0.15) inputController.rumble(160, 0.5, Math.min(1, playerCar.justCollided));
+        else if (playerCar.isScraping) inputController.rumble(60, 0.38, 0.18);
+        else if (playerCar.isBoosting) inputController.rumble(65, 0.25, 0.35);
+        else if (playerCar.isDrifting) inputController.rumble(65, 0.30, 0.14);
       }
     }
   }
 
   inputController.consumeTriggers();
 
-  // Audio (with Spatial Urban Reverb & Passing Rival Doppler), Camera, VFX & Post-Processing
   audioSynth.update(playerCar, gameState === 'playing' || gameState === 'countdown', input.throttle, rawDt, aiRacers);
   updateCamera(rawDt, elapsed);
   vfxSystem.update(dt, camera, playerCar, input.brake > 0.1 || input.handbrake);
 
   crashFlash = Math.max(0, crashFlash - rawDt * 2.8);
-  nitroEffectSmooth = THREE.MathUtils.lerp(nitroEffectSmooth, playerCar.isBoosting ? 1 : 0, Math.min(1, rawDt * 7));
+  nitroEffectSmooth = THREE.MathUtils.lerp(
+    nitroEffectSmooth,
+    playerCar.isPerfectBoosting ? 1.45 : (playerCar.isBoosting ? 1.0 : 0),
+    Math.min(1, rawDt * 7)
+  );
   const speedNorm = THREE.MathUtils.clamp(playerCar.speedMph / 210, 0, 1);
-  postProcessing.setDynamicFeedback(nitroEffectSmooth, crashFlash, elapsed, speedNorm, playerCar.accelIntensity);
+  postProcessing.setDynamicFeedback(nitroEffectSmooth, crashFlash, elapsed, speedNorm, playerCar.accelIntensity, tunnelExitGlare);
   volumetricLights.update(elapsed);
 
-  // Update HUD
   if (gameState === 'playing' || gameState === 'countdown') {
     hud.update({
       playerCar,
+      nitroSystem,
       aiRacers,
       raceTime,
       position: computePlayerPosition(),
@@ -649,10 +685,7 @@ function animate() {
     });
   }
 
-  // 1. Planar Reflection Render Pass (mirrors scene onto wet asphalt)
   reflectionRoad.update(renderer, scene, camera);
-
-  // 2. Main Scene + Emissive Bloom + Color Grading Render Pass
   postProcessing.render();
 }
 
@@ -667,8 +700,6 @@ function handleViewportResize() {
 
 window.addEventListener('resize', handleViewportResize);
 window.addEventListener('orientationchange', () => setTimeout(handleViewportResize, 120));
-if (window.visualViewport) {
-  window.visualViewport.addEventListener('resize', handleViewportResize);
-}
+if (window.visualViewport) window.visualViewport.addEventListener('resize', handleViewportResize);
 
 animate();

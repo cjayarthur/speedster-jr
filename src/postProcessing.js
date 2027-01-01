@@ -196,8 +196,13 @@ export class PostProcessingPipeline {
     this.composer.addPass(this.bloomPass);
 
     // Color Grading + ACES Filmic + Dynamic Chromatic Aberration
+    // Color Grading + ACES Filmic + Dynamic Chromatic Aberration + Peripheral Radial Blur
     this.gradePass = new ShaderPass(ColorGradingShader);
     this.composer.addPass(this.gradePass);
+
+    // Expose base exposure so tunnel exit eye-adaptation glare can spike & recover smoothly
+    this.baseExposure = 1.10;
+    this.baseBloomStrength = 0.52;
   }
 
   applyPreset(presetKey) {
@@ -212,10 +217,12 @@ export class PostProcessingPipeline {
   }
 
   setBloomStrength(val) {
+    this.baseBloomStrength = val;
     this.bloomPass.strength = val;
   }
 
   setExposure(val) {
+    this.baseExposure = val;
     this.gradePass.uniforms.uExposure.value = val;
   }
 
@@ -223,7 +230,7 @@ export class PostProcessingPipeline {
     this.gradePass.uniforms.uSaturation.value = val;
   }
 
-  setDynamicFeedback(nitroFactor, crashFactor, elapsed = 0, speedNorm = 0, accelIntensity = 0) {
+  setDynamicFeedback(nitroFactor, crashFactor, elapsed = 0, speedNorm = 0, accelIntensity = 0, tunnelExitGlare = 0) {
     // Boost chromatic aberration & peripheral radial motion blur during hard acceleration, high speed & NOS!
     this.gradePass.uniforms.uChromaticAberration.value =
       0.0014 + speedNorm * 0.0028 + accelIntensity * 0.0055 + nitroFactor * 0.014 + crashFactor * 0.028;
@@ -233,6 +240,10 @@ export class PostProcessingPipeline {
     const highSpeedBlur = Math.max(0, (speedNorm - 0.32) / 0.68) * 0.022;
     const accelBlur = accelIntensity * 0.016;
     this.gradePass.uniforms.uRadialBlur.value = highSpeedBlur + accelBlur + nitroFactor * 0.028;
+
+    // Realistic Eye-Adaptation bright exposure & bloom glare when bursting out of a dark tunnel!
+    this.gradePass.uniforms.uExposure.value = this.baseExposure + tunnelExitGlare * 0.85;
+    this.bloomPass.strength = this.baseBloomStrength + tunnelExitGlare * 1.1;
   }
 
   resize(width, height) {

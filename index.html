@@ -20,7 +20,7 @@
       <div class="title-eyebrow">MIDNIGHT STREET CIRCUIT</div>
       <h1 class="game-title">SPEEDSTER<span> JR</span></h1>
       <p class="title-subtitle">
-        Procedural Instancing &bull; PBR Wet Asphalt &bull; Planar Reflections &bull; Emissive Bloom &bull; Volumetric Lights &bull; Color Grading
+        Dodge Challenger SRT Hellcat Widebody &bull; 5 Maps &bull; Manual Grind Nitro &bull; Ramps, Tunnels &amp; Knockdowns
       </p>
 
       <div class="controller-banner" id="title-controller-status">
@@ -28,9 +28,12 @@
         <span id="title-controller-text">Bluetooth Controller: Press any button on your controller to pair &amp; activate</span>
       </div>
 
+      <!-- 5-Map Track Selector -->
+      <div id="map-selector-grid" class="map-selector-grid"></div>
+
       <div class="mode-row">
-        <button id="btn-start-race" class="btn-primary">START STREET RACE (3 LAPS)</button>
-        <button id="btn-start-freeroam" class="btn-secondary">FREE ROAM / DRIFT</button>
+        <button id="btn-start-race" class="btn-primary">START STREET RACE</button>
+        <button id="btn-start-freeroam" class="btn-secondary">FREE ROAM / STUNT</button>
       </div>
 
       <div class="controls-grid">
@@ -117,9 +120,7 @@
         <div class="drift-points" id="hud-drift-live">+0</div>
         <div class="drift-mult" id="hud-drift-mult">x1.0</div>
       </div>
-      <div id="nitro-pickup-banner" class="nitro-pickup-banner hidden">
-        N<sub>2</sub>O OVERDRIVE &bull; 200+ MPH!
-      </div>
+      <div id="action-popups" class="action-popups"></div>
       <div class="total-drift-pill">
         <span>DRIFT PTS</span>
         <strong id="hud-drift-total">0</strong>
@@ -148,11 +149,18 @@
 
     <!-- Bottom Right: NFS Tachometer + Speedometer + NOS -->
     <div class="hud-bottom-right">
-      <div class="nos-container">
-        <div class="nos-label"><span>N<sub>2</sub>O</span><span id="hud-nos-pct">100%</span></div>
+      <div class="nos-container" id="nos-container">
+        <div class="nos-label">
+          <span>N<sub>2</sub>O <small id="hud-combo-badge" class="combo-badge hidden">x1.0</small></span>
+          <span id="hud-nos-pct">0%</span>
+        </div>
         <div class="nos-bar-bg">
           <div id="hud-nos-fill" class="nos-bar-fill"></div>
+          <div id="hud-nos-perfect-zone" class="nos-perfect-zone hidden"></div>
+          <div class="nos-seg-div" style="left: 33.3%"></div>
+          <div class="nos-seg-div" style="left: 66.6%"></div>
         </div>
+        <div class="nos-hint" id="hud-nos-hint">EARN NITRO TO ACTIVATE</div>
       </div>
 
       <div class="tachometer-wrap">

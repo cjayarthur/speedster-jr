@@ -18,6 +18,7 @@ export class InputController {
       steer: 0,         // -1 (left) .. +1 (right)
       handbrake: false,
       nitro: false,
+      nitroJustPressed: false,
       cameraJustPressed: false,
       resetJustPressed: false,
       gfxJustPressed: false,
@@ -29,7 +30,8 @@ export class InputController {
     this.prevPadButtons = {
       cam: false,
       reset: false,
-      start: false
+      start: false,
+      nitro: false
     };
 
     // Baseline resting trigger calibration (prevents macOS Bluetooth controller trigger drift!)
@@ -64,6 +66,9 @@ export class InputController {
         e.preventDefault();
       }
       if (!this.keys.has(e.code)) {
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyN') {
+          this.state.nitroJustPressed = true;
+        }
         if (e.code === 'KeyC') this.state.cameraJustPressed = true;
         if (e.code === 'KeyR') this.state.resetJustPressed = true;
         if (e.code === 'KeyG') this.state.gfxJustPressed = true;
@@ -117,6 +122,9 @@ export class InputController {
         e.preventDefault();
         if (el.setPointerCapture && e.pointerId !== undefined) {
           try { el.setPointerCapture(e.pointerId); } catch {}
+        }
+        if (key === 'nitro' && !this.touchState.nitro) {
+          this.state.nitroJustPressed = true;
         }
         this.touchState[key] = true;
         el.classList.add('active');
@@ -251,7 +259,11 @@ export class InputController {
         if (padThrottle > 0) throttle = Math.max(throttle, padThrottle);
         if (padBrake > 0) brake = Math.max(brake, padBrake);
 
-        if (pressed(0) || pressed(2)) nitro = true;          // Cross/A or Square/X -> NOS
+        const nitroNow = pressed(0) || pressed(2);          // Cross/A or Square/X -> Manual Tap NOS
+        if (nitroNow) nitro = true;
+        if (nitroNow && !this.prevPadButtons.nitro) this.state.nitroJustPressed = true;
+        this.prevPadButtons.nitro = nitroNow;
+
         if (pressed(1) || pressed(5)) handbrake = true;      // Circle/B or R1/RB -> Handbrake Drift
 
         const camNow = pressed(3);                           // Triangle/Y -> Camera
@@ -278,6 +290,7 @@ export class InputController {
   }
 
   consumeTriggers() {
+    this.state.nitroJustPressed = false;
     this.state.cameraJustPressed = false;
     this.state.resetJustPressed = false;
     this.state.gfxJustPressed = false;

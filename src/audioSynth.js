@@ -1,14 +1,14 @@
-// ============================================================================
-// TUNABLE MULTI-LAYERED HELLCAT 6.2L HEMI V8 & SPATIAL AUDIO CONSTANTS
-// ============================================================================
-export const MASTER_AUDIO_GAIN = 0.30;
-export const ENGINE_CORE_GAIN = 0.28;
-export const SUPERCHARGER_GAIN = 0.085;
-export const EXHAUST_POP_GAIN = 0.38;
-export const SHIFT_THUD_GAIN = 0.42;
-export const TIRE_SCRUB_GAIN = 0.24;
-export const WIND_WHOOSH_GAIN = 0.14;
-export const URBAN_REVERB_WET = 0.22;
+import {
+  MASTER_AUDIO_GAIN,
+  ENGINE_CORE_GAIN,
+  SUPERCHARGER_GAIN,
+  EXHAUST_POP_GAIN,
+  SHIFT_THUD_GAIN,
+  TIRE_SCRUB_GAIN,
+  WIND_WHOOSH_GAIN,
+  OPEN_REVERB_WET_MIX,
+  TUNNEL_REVERB_WET_MIX
+} from './config.js';
 
 /**
  * Multi-Layered Realistic 6.2L Supercharged HEMI V8 Audio Engine (Web Audio API):
@@ -97,7 +97,7 @@ export class RacingAudioSynth {
     // SPATIAL ACOUSTICS: Urban Canyon Metallic Slap-Back Reverb Loop
     // =========================================================================
     this.reverbSend = this.ctx.createGain();
-    this.reverbSend.gain.value = URBAN_REVERB_WET;
+    this.reverbSend.gain.value = OPEN_REVERB_WET_MIX;
 
     const delayL = this.ctx.createDelay(0.5);
     delayL.delayTime.value = 0.068; // tight urban canyon slap-back
@@ -425,6 +425,104 @@ export class RacingAudioSynth {
     pop.stop(now + 0.14);
   }
 
+  /**
+   * Smoothly ramps tight metallic slap-back reverb inside tunnels vs open highway acoustics.
+   */
+  setTunnelFactor(factor) {
+    if (!this.initialized || !this.ctx || !this.reverbSend) return;
+    const wet = OPEN_REVERB_WET_MIX + (TUNNEL_REVERB_WET_MIX - OPEN_REVERB_WET_MIX) * factor;
+    this.reverbSend.gain.setTargetAtTime(wet, this.ctx.currentTime, 0.12);
+  }
+
+  /**
+   * Distinct Wood / Glass / Metal Prop Smash SFX!
+   */
+  playPropSmash(propType = 'cone') {
+    if (!this.initialized || !this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    if (propType === 'glass') {
+      filter.type = 'highpass';
+      filter.frequency.value = 3200;
+    } else if (propType === 'crate' || propType === 'fence') {
+      filter.type = 'bandpass';
+      filter.frequency.value = 620;
+      filter.Q.value = 1.4;
+    } else {
+      filter.type = 'bandpass';
+      filter.frequency.value = 1650;
+      filter.Q.value = 2.2;
+    }
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (propType === 'glass' ? 0.24 : 0.15));
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.dryBus);
+    g.connect(this.reverbSend);
+    src.start(now);
+    src.stop(now + 0.26);
+  }
+
+  /**
+   * Heavy Asphalt-style AI Rival Knockdown Boom + Metallic Crunch!
+   */
+  playKnockdown() {
+    this.playCrashImpact(1.0);
+    if (!this.initialized || !this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.35);
+    g.gain.setValueAtTime(0.55, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(g);
+    g.connect(this.dryBus);
+    osc.start(now);
+    osc.stop(now + 0.40);
+  }
+
+  /**
+   * Metallic Suspension Bottom-Out Thud + Tire-Bite Chirp on Ramp/Cliff Landings!
+   */
+  playLandingThud(strength = 0.7) {
+    if (!this.initialized || !this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    const thud = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(98, now);
+    thud.frequency.exponentialRampToValueAtTime(28, now + 0.20);
+    tg.gain.setValueAtTime(0.48 * strength, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    thud.connect(tg);
+    tg.connect(this.dryBus);
+    thud.start(now);
+    thud.stop(now + 0.24);
+
+    // Quick tire-bite chirp on touchdown
+    const chirp = this.ctx.createBufferSource();
+    chirp.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1750;
+    bp.Q.value = 6.5;
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.20 * strength, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    chirp.connect(bp);
+    bp.connect(cg);
+    cg.connect(this.dryBus);
+    chirp.start(now);
+    chirp.stop(now + 0.13);
+  }
+
   playCrashImpact(intensity = 0.6) {
     if (!this.initialized || !this.ctx || !this.enabled) return;
     const nowMs = performance.now();
@@ -545,17 +643,18 @@ export class RacingAudioSynth {
     this.prevThrottle = throttleInput;
     this.prevBoost = playerCar.isBoosting;
 
-    // 4. Tire Rolling -> Rubber Scrub -> Screech + >80 MPH Aerodynamic Wind Whoosh
+    // 4. Tire Rolling -> Rubber Scrub -> Screech (muted cleanly while airborne!) + >80 MPH Wind Whoosh
+    const groundMask = playerCar.isAirborne ? 0.0 : 1.0;
     const speedNorm = Math.min(1, playerCar.speedMph / 195);
-    this.rollGain.gain.setTargetAtTime(speedNorm * 0.095, now, 0.05);
+    this.rollGain.gain.setTargetAtTime(speedNorm * 0.095 * groundMask, now, 0.05);
 
-    const scrubLevel = playerCar.tireScrub * TIRE_SCRUB_GAIN * 0.55;
+    const scrubLevel = playerCar.tireScrub * TIRE_SCRUB_GAIN * 0.55 * groundMask;
     this.scrubGain.gain.setTargetAtTime(scrubLevel, now, 0.045);
 
     const screechSource = Math.max(
       playerCar.isDrifting ? Math.min(1, playerCar.absDriftAngle * 1.9) : 0,
       playerCar.wheelspin * 0.85
-    );
+    ) * groundMask;
     this.screechGain.gain.setTargetAtTime(screechSource * TIRE_SCRUB_GAIN, now, 0.045);
 
     // Wind Whoosh kicks in past 80 MPH and roars past 160 MPH

@@ -1,4 +1,5 @@
 import { COLOR_GRADE_PRESETS } from './postProcessing.js';
+import { MAP_DEFINITIONS, getBestTimeForMap, RaceTrack } from './maps.js';
 
 export function formatRaceTime(seconds) {
   if (!isFinite(seconds) || seconds < 0) return '00:00.00';
@@ -9,31 +10,41 @@ export function formatRaceTime(seconds) {
 }
 
 export class GameHUD {
-  constructor(track, { postProcessing, reflectionRoad, volumetricLights, playerCar, totalInstances }) {
+  constructor(track, { postProcessing, reflectionRoad, volumetricLights, playerCar, totalInstances, onSelectMap }) {
     this.track = track;
     this.postProcessing = postProcessing;
     this.reflectionRoad = reflectionRoad;
     this.volumetricLights = volumetricLights;
     this.playerCar = playerCar;
+    this.onSelectMap = onSelectMap;
+    this.selectedMapId = track.id;
 
-    // Elements
+    // Overlays
     this.hudEl = document.getElementById('hud');
     this.titleEl = document.getElementById('title-screen');
     this.finishEl = document.getElementById('finish-screen');
     this.countdownEl = document.getElementById('countdown-overlay');
     this.countdownText = document.getElementById('countdown-text');
 
+    // Race HUD
     this.posEl = document.getElementById('hud-pos');
     this.lapEl = document.getElementById('hud-lap');
     this.timeEl = document.getElementById('hud-time');
     this.speedEl = document.getElementById('hud-speed');
     this.gearEl = document.getElementById('hud-gear');
     this.tachArc = document.getElementById('tach-arc');
-    this.nosFill = document.getElementById('hud-nos-fill');
-    this.nosPct = document.getElementById('hud-nos-pct');
     this.fpsEl = document.getElementById('hud-fps');
 
-    // Drift elements
+    // 3-Segment Manual Nitro HUD + Floating Popups
+    this.nosContainer = document.getElementById('nos-container');
+    this.nosFill = document.getElementById('hud-nos-fill');
+    this.nosPct = document.getElementById('hud-nos-pct');
+    this.nosPerfectZone = document.getElementById('hud-nos-perfect-zone');
+    this.nosHint = document.getElementById('hud-nos-hint');
+    this.comboBadge = document.getElementById('hud-combo-badge');
+    this.popupsEl = document.getElementById('action-popups');
+
+    // Drift HUD
     this.driftBanner = document.getElementById('drift-banner');
     this.driftLive = document.getElementById('hud-drift-live');
     this.driftMult = document.getElementById('hud-drift-mult');
@@ -53,9 +64,112 @@ export class GameHUD {
     this.minimapCanvas = document.getElementById('minimap-canvas');
     this.minimapCtx = this.minimapCanvas.getContext('2d');
 
-    // Graphics Lab Controls
+    // Graphics & Handling Lab
     this.gfxPanel = document.getElementById('gfx-panel');
+    this.statsEl = document.getElementById('gfx-stats');
     this.bindGraphicsLab(totalInstances);
+    this.buildMapSelector();
+  }
+
+  setActiveTrack(track, { reflectionRoad, volumetricLights, totalInstances }) {
+    this.track = track;
+    this.selectedMapId = track.id;
+    this.reflectionRoad = reflectionRoad;
+    this.volumetricLights = volumetricLights;
+    if (this.statsEl) {
+      this.statsEl.textContent = `Instanced Meshes: ${totalInstances.toLocaleString()} | Map: ${track.name}`;
+    }
+    this.refreshMapCards();
+  }
+
+  buildMapSelector() {
+    const grid = document.getElementById('map-selector-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    for (const mDef of MAP_DEFINITIONS) {
+      const card = document.createElement('div');
+      card.className = `map-card${mDef.id === this.selectedMapId ? ' selected' : ''}`;
+      card.dataset.mapId = mDef.id;
+
+      const preview = document.createElement('canvas');
+      preview.className = 'map-preview-canvas';
+      preview.width = 160;
+      preview.height = 68;
+      this.drawSilhouette(preview, mDef);
+
+      const best = getBestTimeForMap(mDef.id);
+      const bestLabel = best ? formatRaceTime(best) : '--:--.--';
+
+      card.innerHTML = `
+        <div class="map-card-tag">${mDef.tag}</div>
+        <div class="map-card-name">${mDef.name}</div>
+        <div class="map-card-meta"><span>${mDef.lengthLabel}</span><span class="map-best">${bestLabel}</span></div>
+      `;
+      card.prepend(preview);
+
+      card.addEventListener('click', () => {
+        if (this.onSelectMap) this.onSelectMap(mDef.id);
+      });
+      grid.appendChild(card);
+    }
+  }
+
+  refreshMapCards() {
+    const cards = document.querySelectorAll('.map-card');
+    cards.forEach((c) => {
+      const id = c.dataset.mapId;
+      c.classList.toggle('selected', id === this.selectedMapId);
+      const bestEl = c.querySelector('.map-best');
+      if (bestEl) {
+        const best = getBestTimeForMap(id);
+        bestEl.textContent = best ? formatRaceTime(best) : '--:--.--';
+      }
+    });
+  }
+
+  drawSilhouette(canvas, mapDef) {
+    const ctx = canvas.getContext('2d');
+    const tempTrack = new RaceTrack(mapDef);
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const b = tempTrack.bounds;
+    const spanX = Math.max(10, b.maxX - b.minX);
+    const spanZ = Math.max(10, b.maxZ - b.minZ);
+    const scale = Math.min((w - 22) / spanX, (h - 16) / spanZ);
+    const offX = (w - spanX * scale) * 0.5;
+    const offY = (h - spanZ * scale) * 0.5;
+
+    ctx.beginPath();
+    for (let i = 0; i < tempTrack.samples.length; i += 6) {
+      const p = tempTrack.samples[i].point;
+      const mx = offX + (p.x - b.minX) * scale;
+      const my = offY + (p.z - b.minZ) * scale;
+      if (i === 0) ctx.moveTo(mx, my);
+      else ctx.lineTo(mx, my);
+    }
+    if (mapDef.closed) ctx.closePath();
+    ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.strokeStyle = '#00f0ff';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  }
+
+  spawnActionPopup(text, kind = 'nitro') {
+    if (!this.popupsEl) return;
+    const el = document.createElement('div');
+    el.className = `action-popup ${kind}`;
+    el.textContent = text;
+    this.popupsEl.appendChild(el);
+    // Cap simultaneous popups so HUD stays crisp
+    while (this.popupsEl.children.length > 3) {
+      this.popupsEl.removeChild(this.popupsEl.firstChild);
+    }
+    setTimeout(() => el.remove(), 1180);
   }
 
   bindGraphicsLab(totalInstances) {
@@ -71,9 +185,8 @@ export class GameHUD {
     const valVol = document.getElementById('val-vol');
     const valExp = document.getElementById('val-exp');
     const valSat = document.getElementById('val-sat');
-    const statsEl = document.getElementById('gfx-stats');
 
-    statsEl.textContent = `Instanced Meshes: ${totalInstances.toLocaleString()} | Planar RT: 512² HalfFloat`;
+    this.statsEl.textContent = `Instanced Meshes: ${totalInstances.toLocaleString()} | Map: ${this.track.name}`;
 
     presetSel.addEventListener('change', (e) => {
       const key = e.target.value;
@@ -96,13 +209,13 @@ export class GameHUD {
     reflSlider.addEventListener('input', (e) => {
       const v = parseFloat(e.target.value);
       valRefl.textContent = v.toFixed(2);
-      this.reflectionRoad.setStrength(v);
+      if (this.reflectionRoad) this.reflectionRoad.setStrength(v);
     });
 
     volSlider.addEventListener('input', (e) => {
       const v = parseFloat(e.target.value);
       valVol.textContent = v.toFixed(2);
-      this.volumetricLights.setIntensity(v);
+      if (this.volumetricLights) this.volumetricLights.setIntensity(v);
     });
 
     expSlider.addEventListener('input', (e) => {
@@ -143,6 +256,7 @@ export class GameHUD {
   }
 
   showTitle() {
+    this.refreshMapCards();
     this.titleEl.classList.remove('hidden');
     this.hudEl.classList.add('hidden');
     this.finishEl.classList.add('hidden');
@@ -183,7 +297,6 @@ export class GameHUD {
       this.telWrap.classList.remove('hidden');
 
       const s = inputCtrl.state;
-      // Steering bar centered at 50%
       if (s.steer >= 0) {
         this.telSteer.style.left = '50%';
         this.telSteer.style.width = `${Math.min(50, s.steer * 50)}%`;
@@ -198,25 +311,54 @@ export class GameHUD {
       this.titlePadBanner.classList.remove('connected');
       this.titlePadText.textContent = 'Bluetooth Controller: Press any button on your controller to pair & activate';
       this.hudPadBadge.classList.remove('connected');
-      this.hudPadName.textContent = 'KEYBOARD';
+      this.hudPadName.textContent = inputCtrl.isTouchDevice ? 'TOUCH CONTROLS' : 'KEYBOARD';
       this.telWrap.classList.add('hidden');
     }
   }
 
-  update({ playerCar, aiRacers, raceTime, position, mode, fps }) {
+  update({ playerCar, nitroSystem, aiRacers, raceTime, position, mode, fps }) {
     this.speedEl.textContent = Math.round(playerCar.speedMph);
     this.gearEl.textContent = playerCar.gear;
 
-    // Tachometer arc (max 433 stroke length out of 578 circumference)
-    const rpmRatio = Math.max(0, Math.min(1, (playerCar.rpm - 800) / 7700));
+    const rpmRatio = Math.max(0, Math.min(1, (playerCar.rpm - 800) / 6000));
     this.tachArc.setAttribute('stroke-dasharray', `${(rpmRatio * 433).toFixed(1)} 578`);
 
-    // NOS bar
-    const nosPct = Math.round(playerCar.nitro);
+    // 3-Segment Strictly Manual-Tap Nitro Bar + Perfect Zone Highlight
+    const nosPct = Math.round(nitroSystem.fuel);
     this.nosFill.style.width = `${nosPct}%`;
     this.nosPct.textContent = `${nosPct}%`;
 
-    // Position / Lap / Time
+    this.nosContainer.classList.toggle('ready', nitroSystem.canActivate() && !nitroSystem.isBurning());
+    this.nosContainer.classList.toggle('perfect-window', nitroSystem.isInPerfectZone());
+
+    if (nitroSystem.state === 'active' && !nitroSystem.perfectUsed) {
+      this.nosPerfectZone.classList.remove('hidden');
+      this.nosPerfectZone.style.left = `${nitroSystem.perfectZoneMin}%`;
+      this.nosPerfectZone.style.width = `${Math.max(4, nitroSystem.perfectZoneMax - nitroSystem.perfectZoneMin)}%`;
+      this.nosHint.textContent = nitroSystem.isInPerfectZone() ? 'TAP NOW: PERFECT NITRO!' : 'TAP AGAIN IN GOLD ZONE';
+    } else if (nitroSystem.state === 'perfect') {
+      this.nosPerfectZone.classList.add('hidden');
+      this.nosHint.textContent = 'PERFECT NITRO OVERDRIVE!';
+    } else if (nitroSystem.canActivate()) {
+      this.nosPerfectZone.classList.add('hidden');
+      this.nosHint.textContent = 'TAP SHIFT / N2O TO IGNITE';
+    } else {
+      this.nosPerfectZone.classList.add('hidden');
+      this.nosHint.textContent = 'SMASH PROPS / DRIFT / NEAR MISS';
+    }
+
+    if (nitroSystem.comboMult > 1.01) {
+      this.comboBadge.classList.remove('hidden');
+      this.comboBadge.textContent = `x${nitroSystem.comboMult.toFixed(1)}`;
+    } else {
+      this.comboBadge.classList.add('hidden');
+    }
+
+    // Drain & render floating action popups
+    for (const pop of nitroSystem.consumePopups()) {
+      this.spawnActionPopup(pop.text, pop.kind);
+    }
+
     if (mode === 'race') {
       this.posEl.innerHTML = `${position}<small>/${aiRacers.length + 1}</small>`;
       this.lapEl.innerHTML = `${Math.min(playerCar.lap, playerCar.maxLaps)}<small>/${playerCar.maxLaps}</small>`;
@@ -226,7 +368,6 @@ export class GameHUD {
     }
     this.timeEl.textContent = formatRaceTime(raceTime);
 
-    // Drift HUD
     if (playerCar.currentDriftScore > 15) {
       this.driftBanner.classList.remove('hidden');
       this.driftLive.textContent = `+${Math.round(playerCar.currentDriftScore)}`;
@@ -237,7 +378,6 @@ export class GameHUD {
     this.driftTotal.textContent = playerCar.totalDriftScore.toLocaleString();
 
     if (fps) this.fpsEl.textContent = `${fps} FPS`;
-
     this.drawMinimap(playerCar, aiRacers);
   }
 
@@ -248,18 +388,14 @@ export class GameHUD {
     ctx.clearRect(0, 0, w, h);
 
     const b = this.track.bounds;
-    const spanX = b.maxX - b.minX;
-    const spanZ = b.maxZ - b.minZ;
+    const spanX = Math.max(10, b.maxX - b.minX);
+    const spanZ = Math.max(10, b.maxZ - b.minZ);
     const scale = (w - 30) / Math.max(spanX, spanZ);
     const offsetX = (w - spanX * scale) * 0.5;
     const offsetY = (h - spanZ * scale) * 0.5;
 
-    const toMap = (x, z) => [
-      offsetX + (x - b.minX) * scale,
-      offsetY + (z - b.minZ) * scale
-    ];
+    const toMap = (x, z) => [offsetX + (x - b.minX) * scale, offsetY + (z - b.minZ) * scale];
 
-    // Track straightaway glow
     ctx.beginPath();
     for (let i = 0; i < this.track.samples.length; i += 3) {
       const p = this.track.samples[i].point;
@@ -267,30 +403,24 @@ export class GameHUD {
       if (i === 0) ctx.moveTo(mx, my);
       else ctx.lineTo(mx, my);
     }
+    if (this.track.closed) ctx.closePath();
     ctx.strokeStyle = 'rgba(0, 240, 255, 0.28)';
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 7;
     ctx.stroke();
-
     ctx.strokeStyle = '#6ad8ff';
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    // Start/Finish marker
-    const [sx, sy] = toMap(this.track.samples[0].point.x, this.track.samples[0].point.z);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(sx - 4, sy - 2, 8, 4);
-
-    // AI Racers
-    const aiColors = ['#ff1e8a', '#ffb800', '#38ff9c'];
+    const aiColors = ['#ff1e8a', '#ffb800', '#38ff9c', '#ff7722', '#66ccff', '#c266ff'];
     aiRacers.forEach((ai, i) => {
+      if (!ai.visual.root.visible) return;
       const [ax, ay] = toMap(ai.position.x, ai.position.z);
       ctx.beginPath();
-      ctx.arc(ax, ay, 3.8, 0, Math.PI * 2);
+      ctx.arc(ax, ay, 3.6, 0, Math.PI * 2);
       ctx.fillStyle = aiColors[i % aiColors.length];
       ctx.fill();
     });
 
-    // Player Car Arrow
     const [px, py] = toMap(playerCar.position.x, playerCar.position.z);
     ctx.save();
     ctx.translate(px, py);
