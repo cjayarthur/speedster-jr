@@ -45,6 +45,7 @@ export class GameHUD {
     this.popupsEl = document.getElementById('action-popups');
     this.wrongWayEl = document.getElementById('wrong-way-banner');
     this.wreckBannerEl = document.getElementById('wreck-banner');
+    this.touchNosBtn = document.getElementById('touch-nos');
 
     // Drift HUD
     this.driftBanner = document.getElementById('drift-banner');
@@ -342,6 +343,10 @@ export class GameHUD {
 
     this.nosContainer.classList.toggle('ready', nitroSystem.canActivate() && !nitroSystem.isBurning());
     this.nosContainer.classList.toggle('perfect-window', nitroSystem.isInPerfectZone());
+    if (this.touchNosBtn) {
+      this.touchNosBtn.classList.toggle('ready', nitroSystem.canActivate() && !nitroSystem.isBurning());
+      this.touchNosBtn.classList.toggle('perfect-window', nitroSystem.isInPerfectZone());
+    }
 
     if (nitroSystem.state === 'active' && !nitroSystem.perfectUsed) {
       this.nosPerfectZone.classList.remove('hidden');
