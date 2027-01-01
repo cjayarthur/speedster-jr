@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <title>SPEEDSTER JR — Midnight Street Racing</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -169,6 +171,24 @@
           <div class="gear-badge" id="hud-gear">1</div>
           <div class="speed-num" id="hud-speed">0</div>
           <div class="speed-unit">MPH</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mobile Multi-Touch Racing Controls (auto-shown on phones/tablets) -->
+    <div id="touch-controls" class="touch-controls hidden">
+      <div class="touch-left">
+        <button id="touch-left" class="touch-btn steer-btn" aria-label="Steer Left">&#9664;</button>
+        <button id="touch-right" class="touch-btn steer-btn" aria-label="Steer Right">&#9654;</button>
+      </div>
+      <div class="touch-right">
+        <div class="touch-aux-row">
+          <button id="touch-drift" class="touch-btn aux-btn drift-btn">DRIFT</button>
+          <button id="touch-nos" class="touch-btn aux-btn nos-btn">N<sub>2</sub>O</button>
+        </div>
+        <div class="touch-pedal-row">
+          <button id="touch-brake" class="touch-btn pedal-btn brake-btn">BRK</button>
+          <button id="touch-gas" class="touch-btn pedal-btn gas-btn">GAS</button>
         </div>
       </div>
     </div>

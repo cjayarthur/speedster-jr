@@ -35,6 +35,10 @@ const SPEED_SHAKE_AMP = 0.11;
 // ============================================================================
 // 1. RENDERER, SCENE & NIGHT ATMOSPHERE
 // ============================================================================
+const isMobileDevice =
+  /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+  (navigator.maxTouchPoints > 0 && window.innerWidth <= 920);
+
 const canvas = document.getElementById('game-canvas');
 const renderer = new THREE.WebGLRenderer({
   canvas,
@@ -42,7 +46,7 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: 'high-performance'
 });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileDevice ? 1.25 : 1.75));
 // Tone mapping is handled inside our custom ColorGradingPass (ACES Filmic)
 renderer.toneMapping = THREE.NoToneMapping;
 
@@ -108,8 +112,9 @@ const pbrTextures = {
 
 const track = new StreetTrack();
 
-// Real-time Planar Reflection Wet Asphalt Road
-const reflectionRoad = new PlanarReflectionRoad(track, pbrTextures.asphalt, 512, 512);
+// Real-time Planar Reflection Wet Asphalt Road (256² on mobile for 60 FPS, 512² on desktop)
+const reflSize = isMobileDevice ? 256 : 512;
+const reflectionRoad = new PlanarReflectionRoad(track, pbrTextures.asphalt, reflSize, reflSize);
 scene.add(reflectionRoad.mesh);
 scene.add(track.createNeonCurbMeshes());
 scene.add(track.createStartGantry());
@@ -236,6 +241,9 @@ function startSession(mode) {
     hud.setCountdown(null);
   }
 }
+
+// Unlock Web Audio cleanly on first mobile tap (required by iOS Safari)
+window.addEventListener('touchstart', () => audioSynth.init(), { once: true, passive: true });
 
 // Button bindings
 document.getElementById('btn-start-race').addEventListener('click', () => startSession('race'));

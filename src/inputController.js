@@ -36,8 +36,25 @@ export class InputController {
     this.triggerUnlocked = { r2: false, l2: false };
     this.lastRumbleTime = 0;
 
+    // Multi-touch mobile phone controls state
+    this.touchState = {
+      left: false,
+      right: false,
+      gas: false,
+      brake: false,
+      nitro: false,
+      handbrake: false
+    };
+    this.isTouchDevice =
+      ('ontouchstart' in window) ||
+      (navigator.maxTouchPoints > 0) ||
+      window.matchMedia('(pointer: coarse)').matches;
+
+    this.bindTouchControls();
+
     window.addEventListener('blur', () => {
       this.keys.clear();
+      this.clearTouchState();
     });
 
     window.addEventListener('keydown', (e) => {
@@ -73,6 +90,49 @@ export class InputController {
         this.triggerUnlocked.l2 = false;
       }
     });
+  }
+
+  clearTouchState() {
+    this.touchState.left = false;
+    this.touchState.right = false;
+    this.touchState.gas = false;
+    this.touchState.brake = false;
+    this.touchState.nitro = false;
+    this.touchState.handbrake = false;
+  }
+
+  bindTouchControls() {
+    const container = document.getElementById('touch-controls');
+    if (!container) return;
+    if (this.isTouchDevice) {
+      container.classList.remove('hidden');
+    }
+
+    const bindBtn = (id, key) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const setOn = (e) => {
+        e.preventDefault();
+        this.touchState[key] = true;
+        el.classList.add('active');
+      };
+      const setOff = (e) => {
+        e.preventDefault();
+        this.touchState[key] = false;
+        el.classList.remove('active');
+      };
+      el.addEventListener('pointerdown', setOn);
+      el.addEventListener('pointerup', setOff);
+      el.addEventListener('pointercancel', setOff);
+      el.addEventListener('pointerleave', setOff);
+    };
+
+    bindBtn('touch-left', 'left');
+    bindBtn('touch-right', 'right');
+    bindBtn('touch-gas', 'gas');
+    bindBtn('touch-brake', 'brake');
+    bindBtn('touch-nos', 'nitro');
+    bindBtn('touch-drift', 'handbrake');
   }
 
   formatGamepadName(rawId) {
@@ -118,14 +178,14 @@ export class InputController {
    * Polls keyboard + Bluetooth gamepad each frame.
    */
   update() {
-    // 1. Read keyboard
-    const kThrottle = (this.keys.has('KeyW') || this.keys.has('ArrowUp')) ? 1 : 0;
-    const kBrake = (this.keys.has('KeyS') || this.keys.has('ArrowDown')) ? 1 : 0;
-    const kLeft = (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ? 1 : 0;
-    const kRight = (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ? 1 : 0;
+    // 1. Read keyboard + mobile multi-touch buttons
+    const kThrottle = (this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.touchState.gas) ? 1 : 0;
+    const kBrake = (this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touchState.brake) ? 1 : 0;
+    const kLeft = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.touchState.left) ? 1 : 0;
+    const kRight = (this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.touchState.right) ? 1 : 0;
     const kSteer = kRight - kLeft;
-    const kHandbrake = this.keys.has('Space');
-    const kNitro = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('KeyN');
+    const kHandbrake = this.keys.has('Space') || this.touchState.handbrake;
+    const kNitro = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('KeyN') || this.touchState.nitro;
 
     let throttle = kThrottle;
     let brake = kBrake;
