@@ -43,6 +43,7 @@ import { PoolManager } from './systems/PoolManager.ts';
 import { VehicleDamageRig } from './vehicles/VehicleDamageRig.ts';
 import { CrashPhysics } from './systems/CrashPhysics.ts';
 import { KnockdownSystem } from './systems/KnockdownSystem.ts';
+import { RacerReactionSystem } from './systems/RacerReactionSystem.ts';
 import { GamepadMenuNavigator } from './gamepadMenuNav.js';
 
 // ============================================================================
@@ -144,6 +145,7 @@ const vfxSystem = new RacingVFXSystem(scene, isMobileDevice);
 const poolManager = new PoolManager(scene, isMobileDevice);
 const crashPhysics = new CrashPhysics();
 const knockdownSystem = new KnockdownSystem();
+const racerReactions = new RacerReactionSystem();
 const postProcessing = new PostProcessingPipeline(renderer, scene, camera, isMobileDevice);
 const nitroSystem = new NitroSystem();
 const inputController = new InputController();
@@ -331,6 +333,7 @@ function startSession(mode) {
   // Strictly earned grind Nitro (starts at 0 — smash props, drift, near-miss, ramps & knockdowns!)
   nitroSystem.reset(0);
   knockdownSystem.reset();
+  racerReactions.reset();
   crashPhysics.resetVehicleDamage(playerDamageState);
   playerDamageRig.restoreAllParts();
   trackWorld.resetProps();
@@ -402,6 +405,22 @@ if (mobileResetBtn) {
   });
 }
 
+// Quick-React Strip Buttons (Horn, Flash High-Beams, Taunt, Respect)
+const bindReactBtn = (id, type) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('click', () => {
+    if (gameState === 'playing') {
+      audioSynth.init();
+      racerReactions.triggerPlayerReaction(type, playerCar, aiRacers, trafficManager.vehicles, audioSynth);
+    }
+  });
+};
+bindReactBtn('btn-react-horn', 'HORN');
+bindReactBtn('btn-react-flash', 'FLASH');
+bindReactBtn('btn-react-taunt', 'TAUNT');
+bindReactBtn('btn-react-respect', 'RESPECT');
+
 function computePlayerPosition() {
   let pos = 1;
   for (const ai of aiRacers) {
@@ -456,10 +475,12 @@ function resolveCarCollisions() {
         crashFlash = Math.max(crashFlash, 0.65);
         camImpactOffset.addScaledVector(new THREE.Vector3(nx, 0, nz), 0.9);
         nitroSystem.award(kd ? kd.nitroReward : KNOCKDOWN_NITRO_REWARD, 'knockdown', kd ? kd.hudTitle : 'KNOCKDOWN!');
+        racerReactions.triggerRivalEvent(ai, 'KNOCKDOWN', audioSynth);
         if (inputController.isGamepadConnected) inputController.rumble(200, 0.75, 0.95);
       } else {
         playerCar.velocity.x += nx * 7.5;
         playerCar.velocity.z += nz * 7.5;
+        racerReactions.triggerRivalEvent(ai, 'RUB', audioSynth);
         const intensity = THREE.MathUtils.clamp(playerCar.speed / 48.0, 0.32, 0.9);
         playerCar.justCollided = Math.max(playerCar.justCollided, intensity);
         playerCar.crashEvents.push({ position: contactPos, normal: new THREE.Vector3(nx, 0, nz), intensity, isScrape: false });
@@ -646,6 +667,10 @@ function animate(nowMs = performance.now()) {
   if (input.resetJustPressed && gameState === 'playing') {
     respawnController.requestManualReset('player', getAllDynamicObstacles());
   }
+  if (input.reactType && gameState === 'playing') {
+    audioSynth.init();
+    racerReactions.triggerPlayerReaction(input.reactType, playerCar, aiRacers, trafficManager.vehicles, audioSynth);
+  }
   if (input.startJustPressed && gameState === 'menu') {
     startSession('race');
   }
@@ -813,6 +838,7 @@ function animate(nowMs = performance.now()) {
 
   audioSynth.update(playerCar, gameState === 'playing' || gameState === 'countdown', input.throttle, rawDt, aiRacers);
   updateCamera(rawDt, elapsed);
+  racerReactions.update(rawDt, camera, playerCar, aiRacers, audioSynth);
   vfxSystem.update(dt, camera, playerCar, input.brake > 0.1 || input.handbrake);
   poolManager.update(dt);
 

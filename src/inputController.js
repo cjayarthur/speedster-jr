@@ -33,7 +33,9 @@ export class InputController {
       uiLeft: false,
       uiRight: false,
       uiConfirm: false,
-      uiBack: false
+      uiBack: false,
+      // Quick-reaction triggers (Horn, Flash, Taunt, Respect)
+      reactType: null
     };
 
     this.prevPadButtons = {
@@ -43,7 +45,9 @@ export class InputController {
       back: false,
       nitro: false,
       confirm: false,
-      uiBack: false
+      uiBack: false,
+      l3: false,
+      r3: false
     };
 
     // UI stick/dpad repeat cooldown so menu selection feels crisp, not hyper-fast
@@ -88,6 +92,10 @@ export class InputController {
         if (e.code === 'KeyR') this.state.resetJustPressed = true;
         if (e.code === 'KeyG') this.state.gfxJustPressed = true;
         if (e.code === 'KeyM') this.state.muteJustPressed = true;
+        if (e.code === 'KeyH' || e.code === 'Digit1') this.state.reactType = 'HORN';
+        if (e.code === 'KeyF' || e.code === 'Digit2') this.state.reactType = 'FLASH';
+        if (e.code === 'KeyT' || e.code === 'Digit3') this.state.reactType = 'TAUNT';
+        if (e.code === 'KeyY' || e.code === 'Digit4') this.state.reactType = 'RESPECT';
       }
       this.keys.add(e.code);
     });
@@ -353,16 +361,22 @@ export class InputController {
         const resetNow = pressed(4);                        // LB/L1 -> Reset
         const startNow = pressed(9);                        // Start / Options
         const backNow = pressed(8);                         // Back / Select / View
+        const l3Now = pressed(10);                          // Left Stick Click -> Flash High-Beams
+        const r3Now = pressed(11);                          // Right Stick Click -> Horn
 
         if (camNow && !this.prevPadButtons.cam) this.state.cameraJustPressed = true;
         if (resetNow && !this.prevPadButtons.reset) this.state.resetJustPressed = true;
         if (startNow && !this.prevPadButtons.start) this.state.startJustPressed = true;
         if (backNow && !this.prevPadButtons.back) this.state.backJustPressed = true;
+        if (l3Now && !this.prevPadButtons.l3) this.state.reactType = 'FLASH';
+        if (r3Now && !this.prevPadButtons.r3) this.state.reactType = 'HORN';
 
         this.prevPadButtons.cam = camNow;
         this.prevPadButtons.reset = resetNow;
         this.prevPadButtons.start = startNow;
         this.prevPadButtons.back = backNow;
+        this.prevPadButtons.l3 = l3Now;
+        this.prevPadButtons.r3 = r3Now;
 
         // Menu Navigation (D-pad or Left Stick with crisp repeat delay)
         if (this.uiNavCooldown <= 0) {
@@ -415,5 +429,6 @@ export class InputController {
     this.state.uiRight = false;
     this.state.uiConfirm = false;
     this.state.uiBack = false;
+    this.state.reactType = null;
   }
 }

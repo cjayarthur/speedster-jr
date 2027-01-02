@@ -676,6 +676,40 @@ export class RacingAudioSynth {
     }
   }
 
+  /**
+   * Realistic Dual-Tone Automotive Muscle-Car Horn (400 Hz + 500 Hz chord).
+   */
+  playHorn(isRival = false) {
+    if (!this.initialized || !this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    const freqs = isRival ? [460, 580] : [392, 494];
+    const dur = isRival ? 0.24 : 0.34;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = isRival ? 1100 : 900;
+    filter.Q.value = 1.6;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(isRival ? 0.14 : 0.24, now + 0.02);
+    g.gain.setValueAtTime(isRival ? 0.14 : 0.24, now + dur - 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    filter.connect(g);
+    g.connect(this.dryBus);
+    g.connect(this.reverbSend);
+
+    for (const f of freqs) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = f;
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+  }
+
   playWrongWayBeep() {
     if (!this.initialized || !this.ctx || !this.enabled) return;
     const now = this.ctx.currentTime;

@@ -455,6 +455,124 @@ html, body {
   color: var(--magenta);
 }
 
+/* 3D-Projected Floating Racer Reaction Bubbles & Quick-React Strip */
+.racer-bubbles-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+  overflow: hidden;
+}
+
+.racer-bubble {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(8, 13, 26, 0.86);
+  border: 1.5px solid rgba(0, 240, 255, 0.72);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.65);
+  font-family: 'Orbitron', sans-serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+
+.racer-bubble .rb-name {
+  color: var(--cyan);
+}
+
+.racer-bubble .rb-text {
+  color: #ffffff;
+}
+
+.racer-bubble.rival {
+  border-color: var(--magenta);
+}
+
+.racer-bubble.rival .rb-name {
+  color: var(--magenta);
+}
+
+.racer-bubble.taunt {
+  border-color: var(--amber);
+}
+
+.racer-bubble.taunt .rb-name {
+  color: var(--amber);
+}
+
+.racer-bubble.respect {
+  border-color: var(--green);
+}
+
+.racer-bubble.respect .rb-name {
+  color: var(--green);
+}
+
+.racer-bubble.wreck {
+  border-color: #ff3344;
+  background: rgba(140, 14, 24, 0.88);
+}
+
+.racer-bubble.wreck .rb-name {
+  color: #ffdd88;
+}
+
+.react-bar {
+  position: absolute;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+  z-index: 32;
+}
+
+.react-btn {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(8, 13, 26, 0.72);
+  color: #e4f2ff;
+  border: 1px solid rgba(0, 240, 255, 0.35);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  transition: transform 0.08s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.react-btn span {
+  color: var(--cyan);
+  margin-left: 3px;
+  opacity: 0.85;
+}
+
+.react-btn:hover,
+.react-btn:active {
+  border-color: var(--cyan);
+  background: rgba(0, 240, 255, 0.25);
+  transform: scale(0.96);
+}
+
+body.is-phone .react-bar {
+  top: 52px;
+  bottom: auto;
+}
+
+body.is-phone .react-btn span {
+  display: none;
+}
+
 .wrong-way-banner {
   display: flex;
   align-items: center;

@@ -90,6 +90,16 @@
 
   <!-- Main Racing HUD -->
   <div id="hud" class="hidden">
+    <!-- 3D-Projected Floating Racer Reaction Bubbles -->
+    <div id="racer-bubbles-layer" class="racer-bubbles-layer"></div>
+
+    <!-- Quick-React Strip (Horn, Flash High-Beams, Taunt, Respect) -->
+    <div class="react-bar">
+      <button id="btn-react-horn" class="react-btn" title="Honk Horn (H / 1)">HORN <span>H</span></button>
+      <button id="btn-react-flash" class="react-btn" title="Flash High-Beams (F / 2)">FLASH <span>F</span></button>
+      <button id="btn-react-taunt" class="react-btn" title="Taunt Rivals (T / 3)">TAUNT <span>T</span></button>
+      <button id="btn-react-respect" class="react-btn" title="Show Respect (Y / 4)">GG <span>Y</span></button>
+    </div>
     <!-- Top Left: Race Info & Minimap -->
     <div class="hud-top-left">
       <div class="race-pill">
