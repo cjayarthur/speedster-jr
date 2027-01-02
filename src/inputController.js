@@ -25,6 +25,7 @@ export class InputController {
       resetJustPressed: false,
       gfxJustPressed: false,
       muteJustPressed: false,
+      autoJustPressed: false,
       startJustPressed: false,
       backJustPressed: false,
       // Menu navigation edge triggers (D-pad / Left Stick / A confirm / B back)
@@ -92,6 +93,7 @@ export class InputController {
         if (e.code === 'KeyR') this.state.resetJustPressed = true;
         if (e.code === 'KeyG') this.state.gfxJustPressed = true;
         if (e.code === 'KeyM') this.state.muteJustPressed = true;
+        if (e.code === 'KeyP') this.state.autoJustPressed = true;
         if (e.code === 'KeyH' || e.code === 'Digit1') this.state.reactType = 'HORN';
         if (e.code === 'KeyF' || e.code === 'Digit2') this.state.reactType = 'FLASH';
         if (e.code === 'KeyT' || e.code === 'Digit3') this.state.reactType = 'TAUNT';
@@ -421,6 +423,7 @@ export class InputController {
     this.state.resetJustPressed = false;
     this.state.gfxJustPressed = false;
     this.state.muteJustPressed = false;
+    this.state.autoJustPressed = false;
     this.state.startJustPressed = false;
     this.state.backJustPressed = false;
     this.state.uiUp = false;

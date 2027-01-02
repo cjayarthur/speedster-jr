@@ -41,6 +41,7 @@ export class GamepadMenuNavigator {
       const mapCards = Array.from(document.querySelectorAll('#map-selector-grid .map-card'));
       const modeBtns = [
         document.getElementById('btn-start-race'),
+        document.getElementById('btn-start-demo'),
         document.getElementById('btn-start-freeroam')
       ].filter(Boolean);
 

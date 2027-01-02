@@ -44,6 +44,7 @@ import { VehicleDamageRig } from './vehicles/VehicleDamageRig.ts';
 import { CrashPhysics } from './systems/CrashPhysics.ts';
 import { KnockdownSystem } from './systems/KnockdownSystem.ts';
 import { RacerReactionSystem } from './systems/RacerReactionSystem.ts';
+import { AutoPilotDriver } from './systems/AutoPilotDriver.ts';
 import { GamepadMenuNavigator } from './gamepadMenuNav.js';
 
 // ============================================================================
@@ -146,6 +147,7 @@ const poolManager = new PoolManager(scene, isMobileDevice);
 const crashPhysics = new CrashPhysics();
 const knockdownSystem = new KnockdownSystem();
 const racerReactions = new RacerReactionSystem();
+const autoPilot = new AutoPilotDriver();
 const postProcessing = new PostProcessingPipeline(renderer, scene, camera, isMobileDevice);
 const nitroSystem = new NitroSystem();
 const inputController = new InputController();
@@ -377,13 +379,43 @@ function startSession(mode) {
 
 window.addEventListener('touchstart', () => audioSynth.init(), { once: true, passive: true });
 
-document.getElementById('btn-start-race').addEventListener('click', () => startSession('race'));
-document.getElementById('btn-start-freeroam').addEventListener('click', () => startSession('freeroam'));
+const autoBtn = document.getElementById('btn-toggle-auto');
+function syncAutoButton() {
+  if (!autoBtn) return;
+  autoBtn.classList.toggle('auto-active', autoPilot.enabled);
+  autoBtn.textContent = autoPilot.enabled ? 'AUTO ON [P]' : 'AUTO [P]';
+}
+
+document.getElementById('btn-start-race').addEventListener('click', () => {
+  autoPilot.toggle(false);
+  syncAutoButton();
+  startSession('race');
+});
+document.getElementById('btn-start-demo').addEventListener('click', () => {
+  autoPilot.toggle(true);
+  syncAutoButton();
+  startSession('race');
+});
+document.getElementById('btn-start-freeroam').addEventListener('click', () => {
+  autoPilot.toggle(false);
+  syncAutoButton();
+  startSession('freeroam');
+});
 document.getElementById('btn-race-again').addEventListener('click', () => startSession('race'));
 document.getElementById('btn-to-menu').addEventListener('click', () => {
+  autoPilot.toggle(false);
+  syncAutoButton();
   gameState = 'menu';
   hud.showTitle();
 });
+
+if (autoBtn) {
+  autoBtn.addEventListener('click', () => {
+    autoPilot.toggle();
+    syncAutoButton();
+    if (hud) hud.spawnActionPopup(autoPilot.enabled ? 'AUTOPILOT ENGAGED' : 'MANUAL CONTROL', 'nitro');
+  });
+}
 
 const audioBtn = document.getElementById('btn-toggle-audio');
 audioBtn.addEventListener('click', () => {
@@ -664,6 +696,11 @@ function animate(nowMs = performance.now()) {
     const on = audioSynth.toggleMute();
     audioBtn.textContent = on ? 'SFX ON' : 'SFX OFF';
   }
+  if (input.autoJustPressed && gameState === 'playing') {
+    autoPilot.toggle();
+    syncAutoButton();
+    if (hud) hud.spawnActionPopup(autoPilot.enabled ? 'AUTOPILOT ENGAGED' : 'MANUAL CONTROL', 'nitro');
+  }
   if (input.resetJustPressed && gameState === 'playing') {
     respawnController.requestManualReset('player', getAllDynamicObstacles());
   }
@@ -699,7 +736,15 @@ function animate(nowMs = performance.now()) {
   if (canDrive) raceTime += dt;
 
   if (gameState === 'playing' || gameState === 'countdown') {
-    playerCar.update(dt, input, canDrive, raceTime);
+    let driveInput = input;
+    if (canDrive && autoPilot.enabled) {
+      const aiCmd = autoPilot.computeInput(dt, playerCar, track, trackWorld, trafficManager.vehicles, nitroSystem);
+      driveInput = { ...input, ...aiCmd };
+      if (aiCmd.reactType) {
+        racerReactions.triggerPlayerReaction(aiCmd.reactType, playerCar, aiRacers, trafficManager.vehicles, audioSynth);
+      }
+    }
+    playerCar.update(dt, driveInput, canDrive, raceTime);
 
     // Track World: Tunnels, Stunt Ramps, Destructible Props & Solid Hazards
     const worldEvents = trackWorld.update(dt, playerCar);

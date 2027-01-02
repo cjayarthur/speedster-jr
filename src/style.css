@@ -789,6 +789,13 @@ body.is-phone .react-btn span {
   color: var(--cyan);
 }
 
+.hud-btn.auto-active {
+  background: rgba(0, 229, 255, 0.28);
+  border-color: var(--cyan);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.55);
+}
+
 .fps-counter {
   font-family: 'Orbitron', sans-serif;
   font-size: 11px;
