@@ -13,6 +13,9 @@ export class RacingVFXSystem {
     this.scene = scene;
     this.dummy = new THREE.Object3D();
     this.color = new THREE.Color();
+    this._lookTarget = new THREE.Vector3();
+    this._epLeft = new THREE.Vector3();
+    this._epRight = new THREE.Vector3();
 
     // =========================================================================
     // 1. NFS 2015 TAILLIGHT RIBBON LIGHT-TRAILS (Left & Right glowing red streaks)
@@ -275,18 +278,17 @@ export class RacingVFXSystem {
     const backX = -sinH * 2.58;
     const backZ = -cosH * 2.58;
 
-    const endpoints = [
-      new THREE.Vector3(
-        playerCar.position.x + backX - rightX * 0.86,
-        0.78 + playerCar.heave,
-        playerCar.position.z + backZ - rightZ * 0.86
-      ),
-      new THREE.Vector3(
-        playerCar.position.x + backX + rightX * 0.86,
-        0.78 + playerCar.heave,
-        playerCar.position.z + backZ + rightZ * 0.86
-      )
-    ];
+    this._epLeft.set(
+      playerCar.position.x + backX - rightX * 0.86,
+      playerCar.position.y + 0.78 + playerCar.heave,
+      playerCar.position.z + backZ - rightZ * 0.86
+    );
+    this._epRight.set(
+      playerCar.position.x + backX + rightX * 0.86,
+      playerCar.position.y + 0.78 + playerCar.heave,
+      playerCar.position.z + backZ + rightZ * 0.86
+    );
+    const endpoints = [this._epLeft, this._epRight];
 
     // Trail intensity scales with speed and flares brightly under braking/drifting!
     const speedGlow = THREE.MathUtils.clamp((playerCar.speedMph - 22) / 110, 0, 1);
@@ -538,9 +540,9 @@ export class RacingVFXSystem {
       this.streakMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 3. Update Sparks
+    // 3. Update Sparks (reusing scratch _lookTarget — zero per-frame allocation!)
     let sparkDirty = false;
-    const lookTarget = new THREE.Vector3();
+    const lookTarget = this._lookTarget;
     for (let i = 0; i < this.maxSparks; i++) {
       const s = this.sparks[i];
       if (!s.active) continue;

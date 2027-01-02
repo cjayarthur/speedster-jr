@@ -98,6 +98,7 @@ export class PlayerCar {
     this.maxLaps = track.laps;
     this.trackT = 0.03;
     this.lastTrackT = 0.03;
+    this.lastSampleIndex = -1;
     this.totalProgress = 0.03;
     this.lapStartTime = 0;
     this.bestLapTime = Infinity;
@@ -147,6 +148,7 @@ export class PlayerCar {
     this.wreckTimer = 0;
     this.trackT = frame.t;
     this.lastTrackT = frame.t;
+    this.lastSampleIndex = -1;
     this.syncVisual(0.016, 0, false, 0, 0);
   }
 
@@ -221,7 +223,8 @@ export class PlayerCar {
     this.isBoosting = this.nitroSystem.isBurning();
     this.isPerfectBoosting = this.nitroSystem.isPerfect();
 
-    const closestPre = this.track.getClosestSample(this.position);
+    const closestPre = this.track.getClosestSample(this.position, this.lastSampleIndex);
+    this.lastSampleIndex = closestPre.index;
     this.currentSurface = this.sampleSurface(closestPre);
     const surfaceGrip = SURFACE_GRIP[this.currentSurface] || 1.0;
 
@@ -364,7 +367,8 @@ export class PlayerCar {
     }
 
     // 5. 3D Elevation, Cliff-Drop & Mid-Air / Landing Physics!
-    const closest = this.track.getClosestSample(this.position);
+    const closest = this.track.getClosestSample(this.position, this.lastSampleIndex);
+    this.lastSampleIndex = closest.index;
     const groundY = closest.groundY;
 
     if (!this.isAirborne) {

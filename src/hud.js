@@ -261,6 +261,13 @@ export class GameHUD {
       });
     }
 
+    const fpsModeSel = document.getElementById('gfx-fps-mode');
+    if (fpsModeSel) {
+      fpsModeSel.addEventListener('change', (e) => {
+        window.__SPEEDSTER_FPS_CAP = parseInt(e.target.value, 10) || 0;
+      });
+    }
+
     document.getElementById('btn-toggle-gfx').addEventListener('click', () => this.toggleGfxPanel());
     document.getElementById('btn-close-gfx').addEventListener('click', () => this.gfxPanel.classList.add('hidden'));
   }

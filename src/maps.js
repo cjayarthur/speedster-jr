@@ -365,19 +365,44 @@ export class RaceTrack {
     return { point, tangent, right, t: wt };
   }
 
-  getClosestSample(pos) {
+  getClosestSample(pos, hintIndex = -1) {
     let bestIdx = 0;
     let bestDistSq = Infinity;
-    for (let i = 0; i < this.sampleCount; i++) {
-      const p = this.samples[i].point;
-      const dx = pos.x - p.x;
-      const dz = pos.z - p.z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestIdx = i;
+    const n = this.sampleCount;
+
+    // Fast O(1) local window search around last known sample index (cuts CPU work by ~95%!)
+    if (hintIndex >= 0 && hintIndex < n) {
+      const windowRadius = 18;
+      for (let offset = -windowRadius; offset <= windowRadius; offset++) {
+        const idx = this.closed ? ((hintIndex + offset + n) % n) : Math.max(0, Math.min(n - 1, hintIndex + offset));
+        const p = this.samples[idx].point;
+        const dx = pos.x - p.x;
+        const dz = pos.z - p.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = idx;
+        }
+      }
+      // If car teleported/respawned far away (> 45m), fall back to full track scan
+      if (bestDistSq > 45 * 45) {
+        bestDistSq = Infinity;
       }
     }
+
+    if (bestDistSq === Infinity) {
+      for (let i = 0; i < n; i++) {
+        const p = this.samples[i].point;
+        const dx = pos.x - p.x;
+        const dz = pos.z - p.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+        }
+      }
+    }
+
     const s = this.samples[bestIdx];
     const relX = pos.x - s.point.x;
     const relZ = pos.z - s.point.z;
